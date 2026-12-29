@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  CheckSquare,
   FilePlus2,
   FolderClosed,
   Home,
+  Layers,
   ListChecks,
   Plus,
   Search,
@@ -13,7 +13,7 @@ import {
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 
-export type DockTab = 'home' | 'folders' | 'tasks' | 'settings'
+export type DockTab = 'home' | 'folders' | 'vault' | 'settings'
 
 interface FloatingDockProps {
   activeTab: DockTab
@@ -74,7 +74,7 @@ export function FloatingDock({
   const navItems: { id: DockTab; label: string; icon: typeof Home }[] = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'folders', label: 'Folders', icon: FolderClosed },
-    { id: 'tasks', label: 'Tasks', icon: CheckSquare },
+    { id: 'vault', label: 'Vault', icon: Layers },
     { id: 'settings', label: 'Settings', icon: Settings },
   ]
 
@@ -108,7 +108,7 @@ export function FloatingDock({
           className="relative z-10 h-[20px] w-[20px] transition-colors"
           style={{ color: active ? 'var(--ink-primary)' : 'var(--ink-tertiary)' }}
           strokeWidth={active ? 2.2 : 1.75}
-          fill={active && item.id !== 'tasks' && item.id !== 'settings' ? 'currentColor' : 'none'}
+          fill={active && item.id !== 'vault' && item.id !== 'settings' ? 'currentColor' : 'none'}
         />
         {active && (
           <motion.span

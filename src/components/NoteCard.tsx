@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { motion } from 'framer-motion'
 import { CheckSquare, MoreHorizontal, Pin, Lock } from 'lucide-react'
 import type { Folder, Note } from '../db/database'
@@ -15,7 +16,7 @@ interface NoteCardProps {
   onMore: (note: Note) => void
 }
 
-export function NoteCard({
+export const NoteCard = memo(function NoteCard({
   note,
   folder,
   viewMode,
@@ -188,4 +189,4 @@ export function NoteCard({
       </div>
     </motion.article>
   )
-}
+})

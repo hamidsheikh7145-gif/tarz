@@ -22,16 +22,29 @@ import {
 } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import { smartPairsExtension } from '../editor/smartPairs'
-import { livePreviewExtension } from '../editor/livePreview'
+import {
+  livePreviewExtension,
+  type InlineImageClickPayload,
+} from '../editor/livePreview'
 import { tarzEditorTheme } from '../editor/theme'
+import { isDirectImageUrl } from '../lib/media'
 import type { FormatAction } from './FormattingStrip'
 
 export type EditorMode = 'live' | 'source' | 'read'
+
+export interface WikiTriggerState {
+  query: string
+  from: number
+  to: number
+}
 
 export interface TarzCodeEditorHandle {
   applyFormat: (action: FormatAction) => void
   insertText: (text: string) => void
   wrapSelection: (before: string, after?: string) => void
+  replaceRange: (from: number, to: number, insert: string) => void
+  deleteRange: (from: number, to: number) => void
+  scrollToLine: (lineNumber: number) => void
   undo: () => void
   redo: () => void
   focus: () => void
@@ -49,6 +62,11 @@ interface TarzCodeEditorProps {
   onChange: (next: string) => void
   onHistoryChange?: (canUndo: boolean, canRedo: boolean) => void
   onCheckboxToggle?: () => void
+  onImageClick?: (payload: InlineImageClickPayload) => void
+  onWikiLinkClick?: (title: string) => void
+  onPasteImage?: (blob: Blob) => void
+  onPasteImageUrl?: (url: string) => void
+  onWikiTrigger?: (trigger: WikiTriggerState | null) => void
 }
 
 export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorProps>(
@@ -59,11 +77,16 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
       mode,
       autoPair,
       pluginExtensions,
-      placeholder = 'Start writing… use - [ ] for tasks, ==highlight==, or # headings',
+      placeholder = 'Start writing… use - [ ] for tasks, ==highlight==, [[links]], or paste images',
       style,
       onChange,
       onHistoryChange,
       onCheckboxToggle,
+      onImageClick,
+      onWikiLinkClick,
+      onPasteImage,
+      onPasteImageUrl,
+      onWikiTrigger,
     },
     ref
   ) {
@@ -72,13 +95,22 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
     const onChangeRef = useRef(onChange)
     const onHistoryRef = useRef(onHistoryChange)
     const onCheckboxRef = useRef(onCheckboxToggle)
+    const onImageClickRef = useRef(onImageClick)
+    const onWikiClickRef = useRef(onWikiLinkClick)
+    const onPasteImageRef = useRef(onPasteImage)
+    const onPasteImageUrlRef = useRef(onPasteImageUrl)
+    const onWikiTriggerRef = useRef(onWikiTrigger)
     const internalUpdateRef = useRef(false)
 
     onChangeRef.current = onChange
     onHistoryRef.current = onHistoryChange
     onCheckboxRef.current = onCheckboxToggle
+    onImageClickRef.current = onImageClick
+    onWikiClickRef.current = onWikiLinkClick
+    onPasteImageRef.current = onPasteImage
+    onPasteImageUrlRef.current = onPasteImageUrl
+    onWikiTriggerRef.current = onWikiTrigger
 
-    // Compartments for zero-reload dynamic reconfiguration
     const compartmentsRef = useRef<{
       smartPairs: Compartment
       livePreview: Compartment
@@ -97,11 +129,68 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
       }
     }
 
+    const buildLiveExt = (m: EditorMode) =>
+      m === 'source'
+        ? []
+        : livePreviewExtension({
+            readOnly: m === 'read',
+            onCheckboxToggle: () => onCheckboxRef.current?.(),
+            onImageClick: (p) => onImageClickRef.current?.(p),
+            onWikiLinkClick: (t) => onWikiClickRef.current?.(t),
+          })
+
+    const checkWikiAutocomplete = (state: EditorState) => {
+      if (!onWikiTriggerRef.current) return
+      const sel = state.selection.main
+      if (!sel.empty) {
+        onWikiTriggerRef.current(null)
+        return
+      }
+      const line = state.doc.lineAt(sel.head)
+      const before = line.text.slice(0, sel.head - line.from)
+      const match = before.match(/\[\[([^\]\[]*)$/)
+      if (match) {
+        onWikiTriggerRef.current({
+          query: match[1],
+          from: sel.head - match[1].length - 2,
+          to: sel.head,
+        })
+      } else {
+        onWikiTriggerRef.current(null)
+      }
+    }
+
     // Mount / reset editor whenever noteKey changes
     useEffect(() => {
       const host = hostRef.current
       const c = compartmentsRef.current!
       if (!host) return
+
+      const pasteHandler = EditorView.domEventHandlers({
+        paste(event) {
+          const dt = event.clipboardData
+          if (!dt) return false
+
+          // Intercept pasted images -> compress & save locally
+          for (const item of Array.from(dt.items)) {
+            if (item.type.startsWith('image/')) {
+              const file = item.getAsFile()
+              if (file && onPasteImageRef.current) {
+                event.preventDefault()
+                onPasteImageRef.current(file)
+                return true
+              }
+            }
+          }
+
+          // Detect pasted direct image URL -> offer subtle Embed Image toast action
+          const text = dt.getData('text/plain')?.trim() || ''
+          if (text && isDirectImageUrl(text) && onPasteImageUrlRef.current) {
+            onPasteImageUrlRef.current(text)
+          }
+          return false
+        },
+      })
 
       const state = EditorState.create({
         doc: value,
@@ -112,16 +201,10 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
           EditorView.lineWrapping,
           highlightActiveLine(),
           tarzEditorTheme,
+          pasteHandler,
           c.placeholder.of(cmPlaceholder(placeholder)),
           c.smartPairs.of(smartPairsExtension(autoPair && mode !== 'read')),
-          c.livePreview.of(
-            mode === 'source'
-              ? []
-              : livePreviewExtension({
-                  readOnly: mode === 'read',
-                  onCheckboxToggle: () => onCheckboxRef.current?.(),
-                })
-          ),
+          c.livePreview.of(buildLiveExt(mode)),
           c.readOnly.of([
             EditorState.readOnly.of(mode === 'read'),
             EditorView.editable.of(mode !== 'read'),
@@ -139,6 +222,7 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
                 undoDepth(update.state) > 0,
                 redoDepth(update.state) > 0
               )
+              checkWikiAutocomplete(update.state)
             }
           }),
         ],
@@ -149,12 +233,13 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
       onHistoryRef.current?.(undoDepth(state) > 0, redoDepth(state) > 0)
 
       return () => {
+        onWikiTriggerRef.current?.(null)
         view.destroy()
         viewRef.current = null
       }
     }, [noteKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Sync external value changes (e.g., task toggled from Tasks view while note open)
+    // Sync external value changes (e.g., task toggled from Vault view)
     useEffect(() => {
       const view = viewRef.current
       if (!view || internalUpdateRef.current) return
@@ -172,14 +257,7 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
       if (!view) return
       view.dispatch({
         effects: [
-          c.livePreview.reconfigure(
-            mode === 'source'
-              ? []
-              : livePreviewExtension({
-                  readOnly: mode === 'read',
-                  onCheckboxToggle: () => onCheckboxRef.current?.(),
-                })
-          ),
+          c.livePreview.reconfigure(buildLiveExt(mode)),
           c.readOnly.reconfigure([
             EditorState.readOnly.of(mode === 'read'),
             EditorView.editable.of(mode !== 'read'),
@@ -187,7 +265,7 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
           c.smartPairs.reconfigure(smartPairsExtension(autoPair && mode !== 'read')),
         ],
       })
-    }, [mode, autoPair])
+    }, [mode, autoPair]) // eslint-disable-line react-hooks/exhaustive-deps
 
     // Dynamically reconfigure plugin extensions when plugins toggle ON/OFF
     useEffect(() => {
@@ -276,10 +354,41 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
             case 'bullet':
               runLinePrefix('- ')
               break
+            case 'image':
+              break
           }
         },
         insertText: runInsert,
         wrapSelection: runWrap,
+        replaceRange(from: number, to: number, insert: string) {
+          const view = viewRef.current
+          if (!view) return
+          view.dispatch({
+            changes: { from, to, insert },
+            selection: EditorSelection.cursor(from + insert.length),
+            userEvent: 'input.complete',
+          })
+          view.focus()
+        },
+        deleteRange(from: number, to: number) {
+          const view = viewRef.current
+          if (!view) return
+          view.dispatch({
+            changes: { from, to, insert: '' },
+            userEvent: 'delete.backward',
+          })
+        },
+        scrollToLine(lineNumber: number) {
+          const view = viewRef.current
+          if (!view) return
+          const safeLine = Math.max(1, Math.min(view.state.doc.lines, lineNumber))
+          const line = view.state.doc.line(safeLine)
+          view.dispatch({
+            selection: EditorSelection.cursor(line.from),
+            effects: EditorView.scrollIntoView(line.from, { y: 'start', yMargin: 72 }),
+          })
+          view.focus()
+        },
         undo() {
           if (viewRef.current) {
             undo(viewRef.current)

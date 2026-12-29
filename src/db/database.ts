@@ -128,6 +128,56 @@ export interface PluginRecord {
   updatedAt: number
 }
 
+export type UiScaleId = 'compact' | 'snug' | 'default' | 'large'
+
+export const UI_SCALE_META: Record<UiScaleId, { label: string; pct: string; factor: number }> = {
+  compact: { label: 'Compact', pct: '85%', factor: 0.85 },
+  snug: { label: 'Snug', pct: '92%', factor: 0.92 },
+  default: { label: 'Default', pct: '100%', factor: 1.0 },
+  large: { label: 'Large', pct: '108%', factor: 1.08 },
+}
+
+export interface Shelf {
+  id: string
+  name: string
+  order: number
+  isBuiltIn?: boolean
+  createdAt: number
+}
+
+export type VaultStatus = 'active' | 'completed' | 'planned' | 'on-hold' | 'dropped'
+export type VaultProgressUnit = 'Ch' | 'Ep' | 'Page' | 'Vol'
+
+export interface VaultItem {
+  id: string
+  title: string
+  shelfId: string
+  status: VaultStatus
+  rating: number | null // 0..10
+  progressCurrent: number
+  progressTotal: number | null
+  progressUnit: VaultProgressUnit
+  year: number | null
+  creator: string
+  tags: string[]
+  review: string
+  coverMediaId: string | null
+  coverUrl: string | null
+  linkedNoteId: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface MediaRecord {
+  id: string
+  mime: string
+  blob: Blob
+  width: number
+  height: number
+  size: number
+  createdAt: number
+}
+
 export interface AppSettings {
   id: 'preferences'
   theme: ThemeId
@@ -143,6 +193,7 @@ export interface AppSettings {
   compactCards: boolean
   autoArchiveEmpty: boolean
   safeMode?: boolean
+  uiScale?: UiScaleId
   viewMode: 'list' | 'grid'
   hasSeeded: boolean
 }
@@ -151,8 +202,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   id: 'preferences',
   theme: 'porcelain',
   fontFamily: 'plus-jakarta',
-  fontSize: 16,
-  lineHeight: 1.65,
+  fontSize: 15,
+  lineHeight: 1.6,
   fontWeight: 400,
   textAlign: 'left',
   ligatures: true,
@@ -162,6 +213,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   compactCards: false,
   autoArchiveEmpty: false,
   safeMode: false,
+  uiScale: 'default',
   viewMode: 'list',
   hasSeeded: true,
 }
@@ -172,6 +224,9 @@ class TarzDatabase extends Dexie {
   tasks!: Table<TaskItem, string>
   settings!: Table<AppSettings, string>
   plugins!: Table<PluginRecord, string>
+  shelves!: Table<Shelf, string>
+  vaultItems!: Table<VaultItem, string>
+  media!: Table<MediaRecord, string>
 
   constructor() {
     super('tarz_notes_db')
@@ -194,6 +249,16 @@ class TarzDatabase extends Dexie {
       tasks: 'id, completed, dueDate, order, createdAt',
       settings: 'id',
       plugins: 'id, isBuiltIn, enabled, createdAt, updatedAt',
+    })
+    this.version(4).stores({
+      notes: 'id, folderId, pinned, archived, deletedAt, createdAt, updatedAt, *tags',
+      folders: 'id, name, order, createdAt',
+      tasks: 'id, completed, dueDate, order, createdAt',
+      settings: 'id',
+      plugins: 'id, isBuiltIn, enabled, createdAt, updatedAt',
+      shelves: 'id, name, order, createdAt',
+      vaultItems: 'id, shelfId, status, rating, year, updatedAt, createdAt, *tags',
+      media: 'id, mime, createdAt',
     })
   }
 }
@@ -470,4 +535,123 @@ export async function updatePlugin(id: string, changes: Partial<PluginRecord>): 
 
 export async function deletePlugin(id: string): Promise<void> {
   await db.plugins.delete(id)
+}
+
+// ── Vault Shelves & Items ──────────────────────────────────────────────
+
+export const DEFAULT_SHELVES: Omit<Shelf, 'createdAt'>[] = [
+  { id: 'sh_manga', name: 'Manga', order: 0, isBuiltIn: true },
+  { id: 'sh_movies', name: 'Movies', order: 1, isBuiltIn: true },
+  { id: 'sh_series', name: 'Series', order: 2, isBuiltIn: true },
+  { id: 'sh_books', name: 'Books', order: 3, isBuiltIn: true },
+]
+
+export async function ensureDefaultShelvesSeeded(): Promise<void> {
+  await db.open()
+  const count = await db.shelves.count()
+  if (count === 0) {
+    const now = Date.now()
+    await db.shelves.bulkPut(DEFAULT_SHELVES.map((s) => ({ ...s, createdAt: now })))
+  }
+}
+
+export async function createShelf(name: string): Promise<Shelf> {
+  const count = await db.shelves.count()
+  const shelf: Shelf = {
+    id: createId('sh'),
+    name: name.trim(),
+    order: count,
+    isBuiltIn: false,
+    createdAt: Date.now(),
+  }
+  await db.shelves.put(shelf)
+  void requestPersistentStorage()
+  return shelf
+}
+
+export async function updateShelf(id: string, changes: Partial<Shelf>): Promise<void> {
+  await db.shelves.update(id, changes)
+}
+
+export async function deleteShelf(id: string): Promise<void> {
+  const fallback = (await db.shelves.filter((s) => s.id !== id).first())?.id ?? 'sh_movies'
+  await db.transaction('rw', db.shelves, db.vaultItems, async () => {
+    await db.vaultItems.where('shelfId').equals(id).modify({ shelfId: fallback })
+    await db.shelves.delete(id)
+  })
+}
+
+export async function upsertVaultItem(item: VaultItem): Promise<VaultItem> {
+  const saved: VaultItem = { ...item, updatedAt: Date.now() }
+  await db.vaultItems.put(saved)
+  void requestPersistentStorage()
+  return saved
+}
+
+export async function updateVaultItem(id: string, changes: Partial<VaultItem>): Promise<void> {
+  await db.vaultItems.update(id, { ...changes, updatedAt: Date.now() })
+}
+
+export async function deleteVaultItem(id: string): Promise<void> {
+  await db.vaultItems.delete(id)
+}
+
+// ── Media Storage Stats & Cleanup ──────────────────────────────────────
+
+export async function deleteMedia(id: string): Promise<void> {
+  await db.media.delete(id)
+}
+
+export async function getStorageStats(): Promise<{
+  dataBytes: number
+  mediaBytes: number
+  mediaCount: number
+}> {
+  const [notes, folders, tasks, plugins, shelves, vaultItems, mediaList] = await Promise.all([
+    db.notes.toArray(),
+    db.folders.toArray(),
+    db.tasks.toArray(),
+    db.plugins.toArray(),
+    db.shelves.toArray(),
+    db.vaultItems.toArray(),
+    db.media.toArray(),
+  ])
+  const dataJson = JSON.stringify({ notes, folders, tasks, plugins, shelves, vaultItems })
+  const dataBytes = new TextEncoder().encode(dataJson).length
+  const mediaBytes = mediaList.reduce((acc, m) => acc + (m.size || m.blob.size || 0), 0)
+  return { dataBytes, mediaBytes, mediaCount: mediaList.length }
+}
+
+export async function cleanUnusedMedia(): Promise<{ removed: number; freedBytes: number }> {
+  const [notes, vaultItems, mediaList] = await Promise.all([
+    db.notes.toArray(),
+    db.vaultItems.toArray(),
+    db.media.toArray(),
+  ])
+
+  const referenced = new Set<string>()
+  const re = /tarz-media:\/\/([A-Za-z0-9_-]+)/g
+
+  for (const n of notes) {
+    let m: RegExpExecArray | null
+    re.lastIndex = 0
+    while ((m = re.exec(n.body)) !== null) {
+      referenced.add(m[1])
+    }
+  }
+  for (const v of vaultItems) {
+    if (v.coverMediaId) referenced.add(v.coverMediaId)
+    let m: RegExpExecArray | null
+    re.lastIndex = 0
+    while ((m = re.exec(v.review)) !== null) {
+      referenced.add(m[1])
+    }
+  }
+
+  const unused = mediaList.filter((m) => !referenced.has(m.id))
+  if (unused.length === 0) return { removed: 0, freedBytes: 0 }
+
+  const freedBytes = unused.reduce((acc, m) => acc + (m.size || m.blob.size || 0), 0)
+  await db.media.bulkDelete(unused.map((m) => m.id))
+  return { removed: unused.length, freedBytes }
 }

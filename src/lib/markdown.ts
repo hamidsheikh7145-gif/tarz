@@ -57,6 +57,8 @@ export function toggleMarkdownCheckboxLine(markdown: string, lineIndex: number):
 export function stripMarkdownForPreview(markdown: string): string {
   return markdown
     .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, '[Image]')
+    .replace(/\[\[([^\]]+)\]\]/g, '$1')
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/^\s*[-*]\s+\[[ xX]\]\s+/gm, '☐ ')
     .replace(/^\s*[-*]\s+/gm, '')
@@ -69,6 +71,35 @@ export function stripMarkdownForPreview(markdown: string): string {
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+export interface OutlineHeading {
+  level: 1 | 2 | 3
+  text: string
+  line: number // 1-indexed CM6 line number
+}
+
+export function extractHeadings(markdown: string): OutlineHeading[] {
+  const lines = markdown.split(/\r?\n/)
+  const out: OutlineHeading[] = []
+  let inCode = false
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (/^\s*```/.test(line)) {
+      inCode = !inCode
+      continue
+    }
+    if (inCode) continue
+    const m = line.match(/^(#{1,3})\s+(.+)$/)
+    if (m) {
+      out.push({
+        level: m[1].length as 1 | 2 | 3,
+        text: m[2].trim(),
+        line: i + 1,
+      })
+    }
+  }
+  return out
 }
 
 export type MarkdownBlock =

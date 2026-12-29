@@ -183,4 +183,34 @@ export const tarzEditorTheme = EditorView.theme({
   '.tarz-cm-checkbox:active .tarz-cm-checkbox-circle': {
     transform: 'scale(0.86)',
   },
+  '.tarz-cm-wikilink': {
+    color: 'var(--accent-coral)',
+    backgroundColor: 'var(--accent-coral-soft)',
+    borderRadius: '7px',
+    padding: '1px 6px',
+    fontWeight: '500',
+    cursor: 'pointer',
+  },
+  '.tarz-cm-image-card': {
+    display: 'block',
+    margin: '10px 0',
+    borderRadius: '16px',
+    overflow: 'hidden',
+    backgroundColor: 'var(--bg-recessed)',
+    border: '1px solid var(--border-hairline)',
+    boxShadow: 'var(--shadow-card)',
+    cursor: 'pointer',
+    maxWidth: '100%',
+  },
+  '.tarz-cm-image-el': {
+    display: 'block',
+    width: '100%',
+    maxHeight: '360px',
+    objectFit: 'cover',
+  },
+  '.tarz-cm-image-missing': {
+    padding: '14px 16px',
+    fontSize: '12.5px',
+    color: 'var(--ink-tertiary)',
+  },
 })

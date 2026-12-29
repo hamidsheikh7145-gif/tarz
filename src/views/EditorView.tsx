@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { motion } from 'framer-motion'
+import { AnimatePresence, motion } from 'framer-motion'
 import type { Extension } from '@codemirror/state'
 import {
   ChevronLeft,
@@ -7,10 +7,14 @@ import {
   FileText,
   FolderClosed,
   Hash,
+  ImagePlus,
+  Layers,
+  Link2,
   Lock,
   Pin,
   Plus,
   Sparkles,
+  Star,
   Unlock,
   X,
 } from 'lucide-react'
@@ -20,25 +24,32 @@ import {
   type Folder,
   type Note,
   type PluginRecord,
+  type VaultItem,
 } from '../db/database'
 import { BUILTIN_PLUGIN_IDS, TEMPLATE_EVENT_NAME } from '../plugins/builtIn'
 import { pluginManager } from '../plugins/manager'
 import type { RegisteredToolbarButton } from '../plugins/types'
 import { getReadingStats } from '../lib/dates'
+import { compressAndSaveImage, fetchAndSaveImageUrl } from '../lib/media'
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 import { exportSingleNoteMarkdown } from '../lib/backup'
+import type { InlineImageClickPayload } from '../editor/livePreview'
 import {
   TarzCodeEditor,
   type EditorMode,
   type TarzCodeEditorHandle,
+  type WikiTriggerState,
 } from '../components/TarzCodeEditor'
 import { FormattingStrip, type FormatAction } from '../components/FormattingStrip'
 import { ReaderSettingsSheet } from '../components/ReaderSettingsSheet'
 import { SpringSheet } from '../components/SpringSheet'
+import { ImageLightbox, type LightboxTarget } from '../components/ImageLightbox'
 
 interface EditorViewProps {
   note: Note
+  allNotes: Note[]
+  vaultItems: VaultItem[]
   folders: Folder[]
   settings: AppSettings
   plugins: PluginRecord[]
@@ -48,12 +59,19 @@ interface EditorViewProps {
   onSaveNote: (id: string, changes: Partial<Note>) => Promise<void>
   onUpdateSettings: (changes: Partial<AppSettings>) => void
   onDuplicate: (id: string) => void
-  onToast: (text: string) => void
+  onOpenNoteByTitle: (title: string) => void
+  onOpenPlugins: () => void
+  onToast: (
+    text: string,
+    options?: { actionLabel?: string; onAction?: () => void }
+  ) => void
   initialMode?: EditorMode
 }
 
 export function EditorView({
   note,
+  allNotes,
+  vaultItems,
   folders,
   settings,
   plugins,
@@ -63,6 +81,8 @@ export function EditorView({
   onSaveNote,
   onUpdateSettings,
   onDuplicate,
+  onOpenNoteByTitle,
+  onOpenPlugins,
   onToast,
   initialMode = 'live',
 }: EditorViewProps) {
@@ -75,12 +95,18 @@ export function EditorView({
   const [aaOpen, setAaOpen] = useState(false)
   const [folderPickerOpen, setFolderPickerOpen] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [imageSheetOpen, setImageSheetOpen] = useState(false)
+  const [imageUrlDraft, setImageUrlDraft] = useState('')
+  const [imageBusy, setImageBusy] = useState(false)
+  const [lightboxTarget, setLightboxTarget] = useState<LightboxTarget | null>(null)
+  const [wikiTrigger, setWikiTrigger] = useState<WikiTriggerState | null>(null)
   const [tagInputOpen, setTagInputOpen] = useState(false)
   const [newTag, setNewTag] = useState('')
   const [scrolled, setScrolled] = useState(false)
 
   const titleRef = useRef<HTMLTextAreaElement>(null)
   const editorRef = useRef<TarzCodeEditorHandle>(null)
+  const imageInputRef = useRef<HTMLInputElement>(null)
   const saveTimerRef = useRef<number | null>(null)
   const dirtyRef = useRef(false)
   const latestRef = useRef({ title: note.title, body: note.body })
@@ -97,28 +123,26 @@ export function EditorView({
       }),
       insertText: (text) => editorRef.current?.insertText(text),
       wrapSelection: (before, after) => editorRef.current?.wrapSelection(before, after),
-      showToast: onToast,
+      showToast: (msg) => onToast(msg),
     })
   }, [note, onToast])
 
-  // Listen for Quick Templates toolbar trigger
   useEffect(() => {
     const onOpenTemplates = () => setTemplatesOpen(true)
     window.addEventListener(TEMPLATE_EVENT_NAME, onOpenTemplates)
     return () => window.removeEventListener(TEMPLATE_EVENT_NAME, onOpenTemplates)
   }, [])
 
-  // Sync when switching to another note ID
   useEffect(() => {
     setTitle(note.title)
     setBody(note.body)
     setMode(note.locked ? 'read' : initialMode)
+    setWikiTrigger(null)
     dirtyRef.current = false
     setSaveState('saved')
     pluginManager.emitEvent('note:open', note)
   }, [note.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Auto-resize title textarea
   useEffect(() => {
     const el = titleRef.current
     if (!el) return
@@ -160,7 +184,6 @@ export function EditorView({
     [flushSave]
   )
 
-  // Flush unsaved edits on visibilitychange / pagehide (Android app-switch safety)
   useEffect(() => {
     const onHide = () => {
       void flushSave()
@@ -188,7 +211,88 @@ export function EditorView({
     scheduleSave(clean, latestRef.current.body)
   }
 
+  const saveAndInsertImageBlob = useCallback(
+    async (blob: Blob, alt = 'image') => {
+      setImageBusy(true)
+      try {
+        const rec = await compressAndSaveImage(blob, { maxWidth: 1080, quality: 0.8 })
+        editorRef.current?.insertText(`\n![${alt}](tarz-media://${rec.id})\n`)
+        triggerHaptic(8, settings.haptics)
+        onToast('Image compressed & saved locally')
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'Could not save image')
+      } finally {
+        setImageBusy(false)
+      }
+    },
+    [onToast, settings.haptics]
+  )
+
+  const handlePasteImageUrl = useCallback(
+    (url: string) => {
+      onToast('Image link pasted', {
+        actionLabel: 'Embed',
+        onAction: async () => {
+          try {
+            const rec = await fetchAndSaveImageUrl(url, { maxWidth: 1080, quality: 0.8 })
+            editorRef.current?.insertText(`\n![image](tarz-media://${rec.id})\n`)
+            onToast('Embedded compressed image')
+          } catch {
+            editorRef.current?.insertText(`\n![image](${url})\n`)
+            onToast('Embedded external image link')
+          }
+        },
+      })
+    },
+    [onToast]
+  )
+
+  const handleInsertImageUrlFromSheet = async () => {
+    const clean = imageUrlDraft.trim()
+    if (!/^https?:\/\//i.test(clean)) {
+      onToast('Enter a valid https:// image URL')
+      return
+    }
+    setImageBusy(true)
+    try {
+      const rec = await fetchAndSaveImageUrl(clean, { maxWidth: 1080, quality: 0.8 })
+      editorRef.current?.insertText(`\n![image](tarz-media://${rec.id})\n`)
+      onToast('Image compressed & embedded')
+    } catch {
+      editorRef.current?.insertText(`\n![image](${clean})\n`)
+      onToast('Embedded image URL')
+    } finally {
+      setImageBusy(false)
+      setImageUrlDraft('')
+      setImageSheetOpen(false)
+    }
+  }
+
+  const handleGalleryFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setImageSheetOpen(false)
+    await saveAndInsertImageBlob(file, file.name.replace(/\.[^.]+$/, '') || 'image')
+  }
+
+  const handleImageClick = useCallback((payload: InlineImageClickPayload) => {
+    setLightboxTarget({
+      src: payload.src,
+      alt: payload.alt,
+      mediaId: payload.mediaId,
+      onDelete: () => {
+        editorRef.current?.deleteRange(payload.from, payload.to)
+        onToast('Removed image from note')
+      },
+    })
+  }, [onToast])
+
   const handleFormatAction = (action: FormatAction) => {
+    if (action === 'image') {
+      setImageSheetOpen(true)
+      return
+    }
     editorRef.current?.applyFormat(action)
   }
 
@@ -203,7 +307,7 @@ export function EditorView({
         getActiveNote: () => ({ ...note, title: latestRef.current.title, body: latestRef.current.body }),
         insertText: (text) => editorRef.current?.insertText(text),
         wrapSelection: (b, a) => editorRef.current?.wrapSelection(b, a),
-        showToast: onToast,
+        showToast: (msg) => onToast(msg),
         defineSettings: () => {},
         getSetting: (key, fb) => {
           const rec = plugins.find((p) => p.id === btn.pluginId)
@@ -234,13 +338,36 @@ export function EditorView({
     void onSaveNote(note.id, { tags: note.tags.filter((t) => t !== tag) })
   }
 
+  // [[Wiki-Link]] autocomplete candidates (Notes + Vault items)
+  const wikiSuggestions = useMemo(() => {
+    if (!wikiTrigger) return []
+    const q = wikiTrigger.query.trim().toLowerCase()
+    const items: { id: string; title: string; kind: 'note' | 'vault' }[] = []
+
+    for (const n of allNotes) {
+      if (n.deletedAt !== null || n.id === note.id) continue
+      const t = n.title.trim()
+      if (!t) continue
+      if (!q || t.toLowerCase().includes(q)) {
+        items.push({ id: n.id, title: t, kind: 'note' })
+      }
+    }
+    for (const v of vaultItems) {
+      const t = v.title.trim()
+      if (!t) continue
+      if (!q || t.toLowerCase().includes(q)) {
+        items.push({ id: v.id, title: t, kind: 'vault' })
+      }
+    }
+    return items.slice(0, 6)
+  }, [wikiTrigger, allNotes, vaultItems, note.id])
+
   const currentFolder = useMemo(
     () => folders.find((f) => f.id === note.folderId) ?? null,
     [folders, note.folderId]
   )
   const stats = useMemo(() => getReadingStats(body), [body])
 
-  // Built-in plugin runtime states
   const writingStatsPlugin = plugins.find((p) => p.id === BUILTIN_PLUGIN_IDS.WRITING_STATS)
   const showWritingStatsPill = Boolean(writingStatsPlugin?.enabled)
   const dailyWordGoal = Math.max(50, Number(writingStatsPlugin?.settings?.dailyWordGoal ?? 500))
@@ -252,7 +379,6 @@ export function EditorView({
     quickTemplatesPlugin?.settings?.customSnippet ?? '## Key Takeaway\n- \n\n## Next Step\n- [ ] '
   )
 
-  // CSS custom properties feeding CM6 live typography theme
   const editorCssVars = {
     '--editor-font-family': FONT_META[settings.fontFamily].cssVar,
     '--editor-font-size': `${settings.fontSize}px`,
@@ -405,13 +531,13 @@ export function EditorView({
 
         {/* Scrollable breathing canvas */}
         <motion.div
-          animate={{ scale: aaOpen || folderPickerOpen || templatesOpen ? 0.97 : 1 }}
+          animate={{ scale: aaOpen || folderPickerOpen || templatesOpen || imageSheetOpen ? 0.97 : 1 }}
           transition={SPRINGS.sheet}
           onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 10)}
-          className="flex-1 overflow-y-auto no-scrollbar px-5 pt-3 pb-[148px]"
+          className="flex-1 overflow-y-auto no-scrollbar px-5 pt-3 pb-[156px]"
           style={{ transformOrigin: 'top center' }}
         >
-          {/* Live / Source / Read sliding pill toggle + compact reading stats */}
+          {/* Live / Source / Read sliding pill toggle */}
           <div className="flex items-center justify-between gap-2 mb-4">
             <div
               className="relative inline-flex rounded-full p-1"
@@ -469,7 +595,7 @@ export function EditorView({
               value={title}
               onChange={(e) => handleTitleChange(e.target.value)}
               placeholder="Title"
-              className="selectable-text w-full resize-none bg-transparent text-[24px] font-semibold leading-[1.24] tracking-[-0.025em] outline-none placeholder:text-[var(--ink-tertiary)] overflow-hidden"
+              className="selectable-text w-full resize-none bg-transparent text-[22px] font-semibold leading-[1.24] tracking-[-0.025em] outline-none placeholder:text-[var(--ink-tertiary)] overflow-hidden"
               style={{
                 color: 'var(--ink-primary)',
                 fontFamily: FONT_META[settings.fontFamily].cssVar,
@@ -477,7 +603,7 @@ export function EditorView({
             />
           ) : (
             <h1
-              className="selectable-text text-[24px] font-semibold leading-[1.24] tracking-[-0.025em]"
+              className="selectable-text text-[22px] font-semibold leading-[1.24] tracking-[-0.025em]"
               style={{
                 color: title.trim() ? 'var(--ink-primary)' : 'var(--ink-tertiary)',
                 fontFamily: FONT_META[settings.fontFamily].cssVar,
@@ -577,7 +703,7 @@ export function EditorView({
               ))}
           </div>
 
-          {/* CodeMirror 6 Body Editor (Live Preview / Source / Read Lock) */}
+          {/* CodeMirror 6 Body Editor */}
           <TarzCodeEditor
             ref={editorRef}
             noteKey={note.id}
@@ -592,11 +718,77 @@ export function EditorView({
               setCanRedo(r)
             }}
             onCheckboxToggle={() => triggerHaptic(9, settings.haptics)}
+            onImageClick={handleImageClick}
+            onWikiLinkClick={onOpenNoteByTitle}
+            onPasteImage={(blob) => void saveAndInsertImageBlob(blob)}
+            onPasteImageUrl={handlePasteImageUrl}
+            onWikiTrigger={setWikiTrigger}
           />
         </motion.div>
 
+        {/* Floating [[Wiki-Link]] Autocomplete Popup */}
+        <AnimatePresence>
+          {wikiTrigger && wikiSuggestions.length > 0 && mode !== 'read' && (
+            <motion.div
+              initial={{ opacity: 0, y: 10, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.96 }}
+              transition={SPRINGS.toast}
+              className="fixed left-0 right-0 z-40 flex justify-center px-4"
+              style={{
+                bottom: showWritingStatsPill
+                  ? 'calc(104px + env(safe-area-inset-bottom))'
+                  : 'calc(66px + env(safe-area-inset-bottom))',
+              }}
+            >
+              <div
+                className="tarz-dock w-full max-w-[390px] overflow-hidden rounded-[20px] divide-y divide-[var(--border-hairline)]"
+                style={{ border: '1px solid var(--border-hairline)' }}
+              >
+                {wikiSuggestions.map((s) => (
+                  <button
+                    key={`${s.kind}_${s.id}`}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      editorRef.current?.replaceRange(
+                        wikiTrigger.from,
+                        wikiTrigger.to,
+                        `[[${s.title}]]`
+                      )
+                      setWikiTrigger(null)
+                      triggerHaptic(5, settings.haptics)
+                    }}
+                    className="flex h-[42px] w-full items-center justify-between gap-2 px-3.5 text-left cursor-pointer active:bg-[var(--bg-recessed)]"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      {s.kind === 'vault' ? (
+                        <Layers className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-coral)' }} />
+                      ) : (
+                        <FileText className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ink-tertiary)' }} />
+                      )}
+                      <span
+                        className="text-[13px] font-medium truncate"
+                        style={{ color: 'var(--ink-primary)' }}
+                      >
+                        {s.title}
+                      </span>
+                    </span>
+                    <span
+                      className="text-[10.5px] font-semibold uppercase tracking-[0.04em] shrink-0"
+                      style={{ color: 'var(--ink-tertiary)' }}
+                    >
+                      {s.kind}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Writing Stats Plugin floating pill */}
-        {showWritingStatsPill && !aaOpen && !folderPickerOpen && !templatesOpen && (
+        {showWritingStatsPill && !aaOpen && !folderPickerOpen && !templatesOpen && !imageSheetOpen && (
           <div
             className="pointer-events-none fixed left-0 right-0 z-20 flex justify-center px-4"
             style={{
@@ -636,8 +828,8 @@ export function EditorView({
           </div>
         )}
 
-        {/* Keyboard-aware Formatting Strip (Live & Source modes) */}
-        {mode !== 'read' && !note.locked && !aaOpen && !folderPickerOpen && !templatesOpen && (
+        {/* Keyboard-aware Formatting Strip */}
+        {mode !== 'read' && !note.locked && !aaOpen && !folderPickerOpen && !templatesOpen && !imageSheetOpen && (
           <FormattingStrip
             onAction={handleFormatAction}
             canUndo={canUndo}
@@ -649,6 +841,79 @@ export function EditorView({
         )}
       </div>
 
+      {/* Hidden gallery image picker */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleGalleryFile}
+      />
+
+      {/* Insert Image Spring Sheet */}
+      <SpringSheet
+        open={imageSheetOpen}
+        onClose={() => setImageSheetOpen(false)}
+        ariaLabel="Insert image"
+      >
+        <div className="flex flex-col gap-3 pb-2">
+          <h3 className="px-1 text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+            Insert Image
+          </h3>
+
+          <button
+            type="button"
+            disabled={imageBusy}
+            onClick={() => imageInputRef.current?.click()}
+            className="tarz-card flex h-[54px] w-full items-center gap-3 px-4 text-left cursor-pointer active:bg-[var(--bg-recessed)] disabled:opacity-50"
+          >
+            <span
+              className="flex h-9 w-9 items-center justify-center rounded-[12px]"
+              style={{ backgroundColor: 'var(--accent-coral-soft)', color: 'var(--accent-coral)' }}
+            >
+              <ImagePlus className="h-[18px] w-[18px]" strokeWidth={1.9} />
+            </span>
+            <div>
+              <div className="text-[14px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                Upload from Gallery
+              </div>
+              <div className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                Auto-compressed to WebP offline
+              </div>
+            </div>
+          </button>
+
+          <div className="tarz-card flex flex-col gap-2 p-3.5">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              <Link2 className="h-3.5 w-3.5" />
+              From Image URL
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={imageUrlDraft}
+                onChange={(e) => setImageUrlDraft(e.target.value)}
+                placeholder="https://example.com/photo.jpg"
+                className="h-[40px] flex-1 rounded-[12px] px-3 text-[13.5px] outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-recessed)',
+                  color: 'var(--ink-primary)',
+                }}
+              />
+              <button
+                type="button"
+                disabled={imageBusy || !imageUrlDraft.trim()}
+                onClick={() => void handleInsertImageUrlFromSheet()}
+                className="h-[40px] rounded-full px-4 text-[13px] font-semibold cursor-pointer disabled:opacity-40"
+                style={{ backgroundColor: 'var(--ink-primary)', color: 'var(--ink-inverse)' }}
+              >
+                {imageBusy ? '...' : 'Add'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </SpringSheet>
+
       {/* Aa Reader Settings Sheet */}
       <ReaderSettingsSheet
         open={aaOpen}
@@ -657,14 +922,13 @@ export function EditorView({
         noteBody={body}
         onUpdateSettings={onUpdateSettings}
         onExportMarkdown={() => {
-          exportSingleNoteMarkdown(
-            { ...note, title, body },
-            currentFolder?.name ?? null
-          )
+          exportSingleNoteMarkdown({ ...note, title, body }, currentFolder?.name ?? null)
           onToast('Exported note as .md')
         }}
         onDuplicate={() => onDuplicate(note.id)}
         onOpenMoveFolder={() => setFolderPickerOpen(true)}
+        onJumpToLine={(line) => editorRef.current?.scrollToLine(line)}
+        onOpenPlugins={onOpenPlugins}
       />
 
       {/* Quick Templates Sheet */}
@@ -719,19 +983,19 @@ export function EditorView({
               type="button"
               onClick={() =>
                 insertTemplate(
-                  `\n## Meeting Notes\n**Date:** ${nowStamp()}\n**Topics:**\n- \n\n## Action Items\n- [ ] \n`,
-                  'Meeting Notes'
+                  `\n## Review\n**Title:** \n**Rating:** /10\n**Status:** \n\n### Thoughts\n\n### Favorite Moment / Quote\n> \n`,
+                  'Movie/Manga Review'
                 )
               }
               className="flex h-[52px] w-full items-center gap-3 px-4 text-left cursor-pointer active:bg-[var(--bg-recessed)]"
             >
-              <FileText className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+              <Star className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-coral)' }} />
               <div>
                 <div className="text-[14px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
-                  Meeting Notes
+                  Movie / Manga Review
                 </div>
                 <div className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
-                  Date, topics & action items
+                  Rating, status, thoughts & favorite quote
                 </div>
               </div>
             </button>
@@ -762,10 +1026,7 @@ export function EditorView({
         ariaLabel="Choose folder"
       >
         <div className="flex flex-col gap-2 pb-2">
-          <h3
-            className="px-1 text-[16px] font-semibold"
-            style={{ color: 'var(--ink-primary)' }}
-          >
+          <h3 className="px-1 text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
             Assign folder
           </h3>
           <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
@@ -806,6 +1067,11 @@ export function EditorView({
           </div>
         </div>
       </SpringSheet>
+
+      {/* Tap-to-zoom Image Lightbox */}
+      <ImageLightbox target={lightboxTarget} onClose={() => setLightboxTarget(null)} />
     </motion.div>
   )
 }
+
+export default EditorView

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   ArchiveRestore,
@@ -9,11 +9,15 @@ import {
   FileJson,
   HardDriveUpload,
   Puzzle,
+  Sparkles,
   Trash2,
 } from 'lucide-react'
 import {
   FONT_META,
   THEME_META,
+  UI_SCALE_META,
+  cleanUnusedMedia,
+  getStorageStats,
   type AppSettings,
   type Folder,
   type FontId,
@@ -21,6 +25,7 @@ import {
   type PluginRecord,
   type TaskItem,
   type ThemeId,
+  type UiScaleId,
 } from '../db/database'
 import type { PluginSettingField } from '../plugins/types'
 import {
@@ -28,6 +33,7 @@ import {
   exportFullJsonBackup,
   importBackupFile,
 } from '../lib/backup'
+import { formatBytes } from '../lib/media'
 import { formatRelativeTime } from '../lib/dates'
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
@@ -44,7 +50,9 @@ interface SettingsViewProps {
   pluginErrors: Record<string, string>
   settings: AppSettings
   showTrashInitially?: boolean
+  showPluginsInitially?: boolean
   onBackFromTrash?: () => void
+  onBackFromPlugins?: () => void
   onUpdateSettings: (changes: Partial<AppSettings>) => void
   onRestoreNote: (id: string) => void
   onPermanentlyDeleteNote: (id: string) => void
@@ -54,6 +62,7 @@ interface SettingsViewProps {
 
 const THEME_IDS: ThemeId[] = ['porcelain', 'warm-paper', 'soft-dark', 'pure-ink']
 const FONT_IDS: FontId[] = ['plus-jakarta', 'newsreader', 'lora', 'jetbrains']
+const UI_SCALE_IDS: UiScaleId[] = ['compact', 'snug', 'default', 'large']
 
 export function SettingsView({
   notes,
@@ -64,7 +73,9 @@ export function SettingsView({
   pluginErrors,
   settings,
   showTrashInitially = false,
+  showPluginsInitially = false,
   onBackFromTrash,
+  onBackFromPlugins,
   onUpdateSettings,
   onRestoreNote,
   onPermanentlyDeleteNote,
@@ -72,11 +83,16 @@ export function SettingsView({
   onToast,
 }: SettingsViewProps) {
   const [inTrash, setInTrash] = useState(showTrashInitially)
-  const [inPlugins, setInPlugins] = useState(false)
+  const [inPlugins, setInPlugins] = useState(showPluginsInitially)
   const [busy, setBusy] = useState<string | null>(null)
   const [confirmPermanent, setConfirmPermanent] = useState<Note | null>(null)
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false)
+  const [storageStats, setStorageStats] = useState({ dataBytes: 0, mediaBytes: 0, mediaCount: 0 })
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    void getStorageStats().then(setStorageStats)
+  }, [notes.length, tasks.length, plugins.length])
 
   const liveNotesCount = notes.filter((n) => n.deletedAt === null).length
   const trashedNotes = notes
@@ -136,7 +152,10 @@ export function SettingsView({
         settingSchemas={pluginSettingSchemas}
         errors={pluginErrors}
         settings={settings}
-        onBack={() => setInPlugins(false)}
+        onBack={() => {
+          setInPlugins(false)
+          onBackFromPlugins?.()
+        }}
         onUpdateSettings={onUpdateSettings}
         onToast={onToast}
       />
@@ -370,6 +389,55 @@ export function SettingsView({
         </div>
       </section>
 
+      {/* Global Interface Scale */}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-[13px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+            Interface Scale
+          </h2>
+          <span className="text-[11.5px] font-medium tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
+            {UI_SCALE_META[settings.uiScale ?? 'default'].pct}
+          </span>
+        </div>
+        <div
+          className="relative flex items-center rounded-full p-1"
+          style={{
+            backgroundColor: 'var(--bg-recessed)',
+            border: '1px solid var(--border-hairline)',
+          }}
+        >
+          {UI_SCALE_IDS.map((scaleId) => {
+            const active = (settings.uiScale ?? 'default') === scaleId
+            const meta = UI_SCALE_META[scaleId]
+            return (
+              <button
+                key={scaleId}
+                type="button"
+                onClick={() => {
+                  triggerHaptic(5, settings.haptics)
+                  onUpdateSettings({ uiScale: scaleId })
+                }}
+                className="relative flex h-[34px] flex-1 items-center justify-center rounded-full text-[11.5px] font-semibold cursor-pointer"
+                style={{ color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)' }}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="ui-scale-pill"
+                    transition={SPRINGS.pill}
+                    className="absolute inset-0 rounded-full"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      boxShadow: 'var(--shadow-thumb)',
+                    }}
+                  />
+                )}
+                <span className="relative z-10">{meta.label}</span>
+              </button>
+            )
+          })}
+        </div>
+      </section>
+
       {/* Tactile Preferences */}
       <section className="flex flex-col gap-2">
         <h2 className="px-1 text-[13px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
@@ -586,24 +654,86 @@ export function SettingsView({
         </motion.button>
       </section>
 
-      {/* Live local storage summary */}
-      <div
-        className="flex items-center justify-between rounded-[18px] px-4 py-3"
-        style={{ backgroundColor: 'var(--bg-recessed)', border: '1px solid var(--border-hairline)' }}
-      >
-        <div className="flex items-center gap-2">
-          <Database className="h-4 w-4" style={{ color: 'var(--ink-secondary)' }} strokeWidth={1.85} />
-          <span className="text-[12px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-            Stored locally in IndexedDB
-          </span>
+      {/* Storage Breakdown & Image Cleanup */}
+      <section className="flex flex-col gap-2">
+        <h2 className="px-1 text-[13px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+          Storage
+        </h2>
+        <div className="tarz-card flex flex-col gap-2.5 p-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Database className="h-4 w-4" style={{ color: 'var(--ink-secondary)' }} strokeWidth={1.85} />
+              <span className="text-[13px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                IndexedDB Usage
+              </span>
+            </div>
+            <span className="text-[11px] font-medium tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
+              {liveNotesCount} notes · {folders.length} folders · {tasks.length} tasks
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div
+              className="rounded-[14px] px-3 py-2.5"
+              style={{ backgroundColor: 'var(--bg-recessed)' }}
+            >
+              <div className="text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                Notes & Data
+              </div>
+              <div
+                className="mt-0.5 text-[14px] font-semibold tabular-nums"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                {formatBytes(storageStats.dataBytes)}
+              </div>
+            </div>
+            <div
+              className="rounded-[14px] px-3 py-2.5"
+              style={{ backgroundColor: 'var(--bg-recessed)' }}
+            >
+              <div className="text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                Images ({storageStats.mediaCount})
+              </div>
+              <div
+                className="mt-0.5 text-[14px] font-semibold tabular-nums"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                {formatBytes(storageStats.mediaBytes)}
+              </div>
+            </div>
+          </div>
+
+          <motion.button
+            type="button"
+            disabled={busy !== null}
+            whileTap={{ scale: TAP_SCALE.button }}
+            transition={SPRINGS.tap}
+            onClick={async () => {
+              setBusy('clean')
+              try {
+                const { removed, freedBytes } = await cleanUnusedMedia()
+                const refreshed = await getStorageStats()
+                setStorageStats(refreshed)
+                triggerHaptic(8, settings.haptics)
+                onToast(
+                  removed > 0
+                    ? `Cleaned ${removed} unused image${removed === 1 ? '' : 's'} (${formatBytes(freedBytes)})`
+                    : 'No unused images found'
+                )
+              } finally {
+                setBusy(null)
+              }
+            }}
+            className="inline-flex h-[40px] w-full items-center justify-center gap-1.5 rounded-full text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+            style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
+          >
+            <Sparkles className="h-3.5 w-3.5" style={{ color: 'var(--accent-coral)' }} />
+            Clean Unused Images
+          </motion.button>
         </div>
-        <span
-          className="text-[11.5px] font-semibold tabular-nums"
-          style={{ color: 'var(--ink-primary)' }}
-        >
-          {liveNotesCount} · {folders.length} · {tasks.length}
-        </span>
-      </div>
+      </section>
     </div>
   )
 }
+
+export default SettingsView

@@ -1,16 +1,18 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlignJustify,
   AlignLeft,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Copy,
   Download,
   FolderInput,
+  ListTree,
   MoveVertical,
+  Puzzle,
   Type,
-  Clock,
 } from 'lucide-react'
 import {
   FONT_META,
@@ -20,6 +22,7 @@ import {
   type ThemeId,
 } from '../db/database'
 import { getReadingStats } from '../lib/dates'
+import { extractHeadings } from '../lib/markdown'
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 import { SpringSheet } from './SpringSheet'
@@ -35,6 +38,8 @@ interface ReaderSettingsSheetProps {
   onExportMarkdown: () => void
   onDuplicate: () => void
   onOpenMoveFolder: () => void
+  onJumpToLine?: (line: number) => void
+  onOpenPlugins?: () => void
 }
 
 const THEME_IDS: ThemeId[] = ['porcelain', 'warm-paper', 'soft-dark', 'pure-ink']
@@ -49,9 +54,12 @@ export function ReaderSettingsSheet({
   onExportMarkdown,
   onDuplicate,
   onOpenMoveFolder,
+  onJumpToLine,
+  onOpenPlugins,
 }: ReaderSettingsSheetProps) {
   const [subView, setSubView] = useState<'main' | 'typography'>('main')
-  const stats = getReadingStats(noteBody)
+  const stats = useMemo(() => getReadingStats(noteBody), [noteBody])
+  const headings = useMemo(() => extractHeadings(noteBody), [noteBody])
 
   const handleClose = () => {
     onClose()
@@ -261,7 +269,7 @@ export function ReaderSettingsSheet({
                 <VerticalSlider
                   label="Text Size"
                   value={settings.fontSize}
-                  min={14}
+                  min={12}
                   max={22}
                   step={1}
                   formatValue={(v) => `${Math.round(v)}px`}
@@ -272,7 +280,7 @@ export function ReaderSettingsSheet({
                 <VerticalSlider
                   label="Line Spacing"
                   value={settings.lineHeight}
-                  min={1.4}
+                  min={1.35}
                   max={2.0}
                   step={0.05}
                   formatValue={(v) => v.toFixed(2)}
@@ -281,6 +289,58 @@ export function ReaderSettingsSheet({
                   icon={<MoveVertical className="h-4 w-4" strokeWidth={2} />}
                 />
               </div>
+
+              {/* Note Outline (Table of Contents) */}
+              {headings.length > 0 && onJumpToLine && (
+                <div className="tarz-card overflow-hidden">
+                  <div
+                    className="flex items-center gap-2 px-4 py-2.5 border-b"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <ListTree className="h-3.5 w-3.5" style={{ color: 'var(--accent-coral)' }} />
+                    <span
+                      className="text-[12px] font-semibold"
+                      style={{ color: 'var(--ink-secondary)' }}
+                    >
+                      Outline
+                    </span>
+                    <span
+                      className="text-[11px] tabular-nums ml-auto"
+                      style={{ color: 'var(--ink-tertiary)' }}
+                    >
+                      {headings.length}
+                    </span>
+                  </div>
+                  <div className="max-h-[148px] overflow-y-auto no-scrollbar divide-y divide-[var(--border-hairline)]">
+                    {headings.map((h) => (
+                      <button
+                        key={`${h.line}-${h.text}`}
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic(5, settings.haptics)
+                          handleClose()
+                          setTimeout(() => onJumpToLine(h.line), 140)
+                        }}
+                        className="flex w-full items-center gap-2 px-4 py-2.5 text-left cursor-pointer active:bg-[var(--bg-recessed)]"
+                        style={{ paddingLeft: `${16 + (h.level - 1) * 14}px` }}
+                      >
+                        <span
+                          className="text-[10.5px] font-bold shrink-0"
+                          style={{ color: 'var(--ink-tertiary)' }}
+                        >
+                          H{h.level}
+                        </span>
+                        <span
+                          className="text-[13px] font-medium truncate"
+                          style={{ color: 'var(--ink-primary)' }}
+                        >
+                          {h.text}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Push-transition trigger for Advanced Typography */}
               <motion.button
@@ -315,6 +375,34 @@ export function ReaderSettingsSheet({
                   strokeWidth={2}
                 />
               </motion.button>
+
+              {/* Quick entry to Plugins */}
+              {onOpenPlugins && (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: TAP_SCALE.card }}
+                  transition={SPRINGS.tap}
+                  onClick={() => {
+                    triggerHaptic(6, settings.haptics)
+                    handleClose()
+                    setTimeout(() => onOpenPlugins(), 160)
+                  }}
+                  className="tarz-card flex h-[48px] w-full items-center justify-between px-4 cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className="flex h-7 w-7 items-center justify-center rounded-full"
+                      style={{ backgroundColor: 'var(--accent-coral-soft)', color: 'var(--accent-coral)' }}
+                    >
+                      <Puzzle className="h-3.5 w-3.5" strokeWidth={2} />
+                    </span>
+                    <span className="text-[13.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                      Manage Plugins
+                    </span>
+                  </div>
+                  <ChevronRight className="h-4 w-4" style={{ color: 'var(--ink-tertiary)' }} strokeWidth={2} />
+                </motion.button>
+              )}
             </motion.div>
           ) : (
             <motion.div

@@ -7,6 +7,7 @@ import {
   Code,
   Heading2,
   Highlighter,
+  Image as ImageIcon,
   Italic,
   LayoutTemplate,
   List,
@@ -27,6 +28,7 @@ export type FormatAction =
   | 'task'
   | 'bullet'
   | 'code'
+  | 'image'
   | 'undo'
   | 'redo'
 
@@ -98,6 +100,7 @@ export function FormattingStrip({
     },
     { id: 'bullet', label: 'Bullet', icon: <List className="h-[17px] w-[17px]" strokeWidth={2} /> },
     { id: 'code', label: 'Code', icon: <Code className="h-[17px] w-[17px]" strokeWidth={2} /> },
+    { id: 'image', label: 'Image', icon: <ImageIcon className="h-[17px] w-[17px]" strokeWidth={1.9} /> },
     {
       id: 'undo',
       label: 'Undo',

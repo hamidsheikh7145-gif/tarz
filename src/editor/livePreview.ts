@@ -7,10 +7,21 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view'
+import { acquireMediaUrl, extractMediaId, releaseMediaUrl } from '../lib/media'
 import { sanitizeUrl } from '../lib/markdown'
+
+export interface InlineImageClickPayload {
+  src: string
+  alt: string
+  mediaId: string | null
+  from: number
+  to: number
+}
 
 interface LivePreviewOptions {
   onCheckboxToggle?: () => void
+  onImageClick?: (payload: InlineImageClickPayload) => void
+  onWikiLinkClick?: (title: string) => void
   readOnly?: boolean
 }
 
@@ -107,6 +118,94 @@ class BulletWidget extends WidgetType {
   }
 }
 
+class ImageWidget extends WidgetType {
+  readonly src: string
+  readonly alt: string
+  readonly from: number
+  readonly to: number
+  readonly onImageClick?: (payload: InlineImageClickPayload) => void
+  private acquiredId: string | null = null
+
+  constructor(
+    src: string,
+    alt: string,
+    from: number,
+    to: number,
+    onImageClick?: (payload: InlineImageClickPayload) => void
+  ) {
+    super()
+    this.src = src
+    this.alt = alt
+    this.from = from
+    this.to = to
+    this.onImageClick = onImageClick
+  }
+
+  eq(other: ImageWidget): boolean {
+    return (
+      other.src === this.src &&
+      other.alt === this.alt &&
+      other.from === this.from &&
+      other.to === this.to
+    )
+  }
+
+  toDOM(): HTMLElement {
+    const card = document.createElement('span')
+    card.className = 'tarz-cm-image-card'
+    card.setAttribute('contenteditable', 'false')
+
+    const img = document.createElement('img')
+    img.className = 'tarz-cm-image-el'
+    img.alt = this.alt || 'image'
+    img.loading = 'lazy'
+
+    const mediaId = extractMediaId(this.src)
+    if (mediaId) {
+      this.acquiredId = mediaId
+      void acquireMediaUrl(mediaId).then((resolved) => {
+        if (resolved) {
+          img.src = resolved
+        } else {
+          card.textContent = `[Missing image: ${this.alt || mediaId}]`
+          card.classList.add('tarz-cm-image-missing')
+        }
+      })
+    } else if (/^https?:\/\//i.test(this.src)) {
+      img.src = this.src
+    } else {
+      card.textContent = `[Invalid image: ${this.alt || this.src}]`
+      card.classList.add('tarz-cm-image-missing')
+    }
+
+    card.appendChild(img)
+    card.addEventListener('mousedown', (e) => e.preventDefault())
+    card.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      this.onImageClick?.({
+        src: this.src,
+        alt: this.alt,
+        mediaId,
+        from: this.from,
+        to: this.to,
+      })
+    })
+    return card
+  }
+
+  destroy(): void {
+    if (this.acquiredId) {
+      releaseMediaUrl(this.acquiredId)
+      this.acquiredId = null
+    }
+  }
+
+  ignoreEvent(): boolean {
+    return true
+  }
+}
+
 const headingLineDecos = {
   1: Decoration.line({ class: 'tarz-cm-h1' }),
   2: Decoration.line({ class: 'tarz-cm-h2' }),
@@ -126,10 +225,10 @@ const codeInlineDeco = Decoration.mark({ class: 'tarz-cm-inline-code' })
 const mutedMarkerDeco = Decoration.mark({ class: 'tarz-cm-syntax-muted' })
 const hideDeco = Decoration.replace({})
 
-function lineHasCursor(view: EditorView, lineFrom: number, lineTo: number, readOnly?: boolean): boolean {
+function rangeHasCursor(view: EditorView, from: number, to: number, readOnly?: boolean): boolean {
   if (readOnly) return false
   for (const range of view.state.selection.ranges) {
-    if (range.from <= lineTo && range.to >= lineFrom) {
+    if (range.from <= to && range.to >= from) {
       return true
     }
   }
@@ -139,18 +238,21 @@ function lineHasCursor(view: EditorView, lineFrom: number, lineTo: number, readO
 function buildDecorations(view: EditorView, opts: LivePreviewOptions): DecorationSet {
   const { doc } = view.state
   const entries: { from: number; to: number; deco: Decoration; priority: number }[] = []
-  let inCodeBlock = false
+
+  // Quick check whether the document even contains a code fence before scanning backward
+  const hasFences = view.visibleRanges.some((r) => doc.sliceString(r.from, r.to).includes('```')) ||
+    doc.sliceString(0, view.visibleRanges[0]?.from ?? 0).includes('```')
 
   for (const { from: vpFrom, to: vpTo } of view.visibleRanges) {
-    // Determine if we're inside a fenced code block before vpFrom
     let lineNo = doc.lineAt(vpFrom).number
-    let checkLine = 1
-    inCodeBlock = false
-    while (checkLine < lineNo) {
-      if (/^\s*```/.test(doc.line(checkLine).text)) {
-        inCodeBlock = !inCodeBlock
+    let inCodeBlock = false
+
+    if (hasFences && lineNo > 1) {
+      for (let i = 1; i < lineNo; i++) {
+        if (/^\s*```/.test(doc.line(i).text)) {
+          inCodeBlock = !inCodeBlock
+        }
       }
-      checkLine++
     }
 
     const endLineNo = doc.lineAt(vpTo).number
@@ -158,12 +260,12 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
     while (lineNo <= endLineNo) {
       const line = doc.line(lineNo)
       const text = line.text
-      const isFocused = lineHasCursor(view, line.from, line.to, opts.readOnly)
+      const isLineFocused = rangeHasCursor(view, line.from, line.to, opts.readOnly)
 
       // Fenced code blocks
       if (/^\s*```/.test(text)) {
         entries.push({ from: line.from, to: line.from, deco: codeFenceLineDeco, priority: 0 })
-        if (!isFocused) {
+        if (!isLineFocused) {
           entries.push({ from: line.from, to: line.to, deco: mutedMarkerDeco, priority: 2 })
         }
         inCodeBlock = !inCodeBlock
@@ -191,7 +293,7 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
         entries.push({
           from: line.from,
           to: markerEnd,
-          deco: isFocused ? mutedMarkerDeco : hideDeco,
+          deco: isLineFocused ? mutedMarkerDeco : hideDeco,
           priority: 1,
         })
       }
@@ -204,7 +306,7 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
         entries.push({
           from: line.from,
           to: markerEnd,
-          deco: isFocused ? mutedMarkerDeco : hideDeco,
+          deco: isLineFocused ? mutedMarkerDeco : hideDeco,
           priority: 1,
         })
       }
@@ -217,7 +319,6 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
         const checked = taskMatch[3].toLowerCase() === 'x'
         const bracketStart = line.from + indentLen
         const bracketEnd = bracketStart + bracketLen
-        // Always show interactive circular checkbox inline (in Live AND Read mode)
         entries.push({
           from: bracketStart,
           to: bracketEnd,
@@ -246,7 +347,7 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
           entries.push({
             from: start,
             to: end,
-            deco: isFocused
+            deco: isLineFocused
               ? mutedMarkerDeco
               : Decoration.replace({ widget: new BulletWidget() }),
             priority: 1,
@@ -255,46 +356,85 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
       }
 
       // Horizontal rule
-      if (/^\s*([-*_]){3,}\s*$/.test(text) && !isFocused) {
-        entries.push({
-          from: line.from,
-          to: line.to,
-          deco: mutedMarkerDeco,
-          priority: 1,
-        })
+      if (/^\s*([-*_]){3,}\s*$/.test(text) && !isLineFocused) {
+        entries.push({ from: line.from, to: line.to, deco: mutedMarkerDeco, priority: 1 })
       }
 
-      // Inline formatting regex pass (handles nested cleanly via priority sorting)
-      // Track occupied ranges so we don't overlap inline code internals with bold/italic
-      const codeRanges: [number, number][] = []
+      const occupiedRanges: [number, number][] = []
+      const overlaps = (s: number, e: number) =>
+        occupiedRanges.some(([cs, ce]) => s < ce && e > cs)
 
-      // 1) Inline code `...`
+      // 1) Inline images ![alt](tarz-media://id or https://...)
+      const imgRe = /!\[([^\]]*)\]\(([^)\s]+)\)/g
+      let im: RegExpExecArray | null
+      while ((im = imgRe.exec(text)) !== null) {
+        const start = line.from + im.index
+        const end = start + im[0].length
+        const spanFocused = rangeHasCursor(view, start, end, opts.readOnly)
+        occupiedRanges.push([start, end])
+        if (!spanFocused) {
+          entries.push({
+            from: start,
+            to: end,
+            deco: Decoration.replace({
+              widget: new ImageWidget(im[2], im[1], start, end, opts.onImageClick),
+            }),
+            priority: 2,
+          })
+        } else {
+          entries.push({ from: start, to: end, deco: mutedMarkerDeco, priority: 2 })
+        }
+      }
+
+      // 2) Inline code `...`
       const codeRe = /`([^`\n]+)`/g
       let cm: RegExpExecArray | null
       while ((cm = codeRe.exec(text)) !== null) {
         const start = line.from + cm.index
         const end = start + cm[0].length
-        codeRanges.push([start, end])
+        if (overlaps(start, end)) continue
+        const spanFocused = rangeHasCursor(view, start, end, opts.readOnly)
+        occupiedRanges.push([start, end])
         entries.push({ from: start + 1, to: end - 1, deco: codeInlineDeco, priority: 2 })
-        if (isFocused) {
-          entries.push({ from: start, to: start + 1, deco: mutedMarkerDeco, priority: 3 })
-          entries.push({ from: end - 1, to: end, deco: mutedMarkerDeco, priority: 3 })
-        } else {
-          entries.push({ from: start, to: start + 1, deco: hideDeco, priority: 3 })
-          entries.push({ from: end - 1, to: end, deco: hideDeco, priority: 3 })
-        }
+        const mDeco = spanFocused ? mutedMarkerDeco : hideDeco
+        entries.push({ from: start, to: start + 1, deco: mDeco, priority: 3 })
+        entries.push({ from: end - 1, to: end, deco: mDeco, priority: 3 })
       }
 
-      const overlapsCode = (s: number, e: number) =>
-        codeRanges.some(([cs, ce]) => s < ce && e > cs)
+      // 3) [[Wiki-Links]]
+      const wikiRe = /\[\[([^\]\n]+)\]\]/g
+      let wm: RegExpExecArray | null
+      while ((wm = wikiRe.exec(text)) !== null) {
+        const start = line.from + wm.index
+        const end = start + wm[0].length
+        if (overlaps(start, end)) continue
+        const spanFocused = rangeHasCursor(view, start, end, opts.readOnly)
+        occupiedRanges.push([start, end])
+        const innerStart = start + 2
+        const innerEnd = end - 2
+        entries.push({
+          from: innerStart,
+          to: innerEnd,
+          deco: Decoration.mark({
+            class: 'tarz-cm-wikilink',
+            attributes: { 'data-wiki': wm[1].trim() },
+          }),
+          priority: 2,
+        })
+        const mDeco = spanFocused ? mutedMarkerDeco : hideDeco
+        entries.push({ from: start, to: innerStart, deco: mDeco, priority: 3 })
+        entries.push({ from: innerEnd, to: end, deco: mDeco, priority: 3 })
+      }
 
-      // 2) Links [text](url)
-      const linkRe = /\[([^\]\n]+)\]\(([^)\n]+)\)/g
+      // 4) Links [text](url)
+      const linkRe = /(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)/g
       let lm: RegExpExecArray | null
       while ((lm = linkRe.exec(text)) !== null) {
         const start = line.from + lm.index
         const end = start + lm[0].length
-        if (overlapsCode(start, end)) continue
+        if (overlaps(start, end)) continue
+        const spanFocused = rangeHasCursor(view, start, end, opts.readOnly)
+        occupiedRanges.push([start, end])
         const textStart = start + 1
         const textEnd = textStart + lm[1].length
         const safeUrl = sanitizeUrl(lm[2])
@@ -307,16 +447,12 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
           }),
           priority: 2,
         })
-        if (isFocused) {
-          entries.push({ from: start, to: textStart, deco: mutedMarkerDeco, priority: 3 })
-          entries.push({ from: textEnd, to: end, deco: mutedMarkerDeco, priority: 3 })
-        } else {
-          entries.push({ from: start, to: textStart, deco: hideDeco, priority: 3 })
-          entries.push({ from: textEnd, to: end, deco: hideDeco, priority: 3 })
-        }
+        const mDeco = spanFocused ? mutedMarkerDeco : hideDeco
+        entries.push({ from: start, to: textStart, deco: mDeco, priority: 3 })
+        entries.push({ from: textEnd, to: end, deco: mDeco, priority: 3 })
       }
 
-      // 3) Symmetric inline spans
+      // 5) Symmetric inline spans (reveal raw syntax when cursor touches that span)
       const symPatterns: { re: RegExp; mark: number; deco: Decoration }[] = [
         { re: /\*\*\*([^\n*]+)\*\*\*/g, mark: 3, deco: boldItalicDeco },
         { re: /(?<!\*)\*\*([^\n*]+)\*\*(?!\*)/g, mark: 2, deco: boldDeco },
@@ -325,14 +461,13 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
         { re: /==([^\n=]+)==/g, mark: 2, deco: highlightDeco },
       ]
 
-      const matchedSpanRanges: [number, number][] = [...codeRanges]
+      const matchedSpanRanges: [number, number][] = [...occupiedRanges]
 
       for (const { re, mark, deco } of symPatterns) {
         let m: RegExpExecArray | null
         while ((m = re.exec(text)) !== null) {
           const start = line.from + m.index
           const end = start + m[0].length
-          // Skip overlapping bold/bold-italic or inline-code ranges
           if (
             matchedSpanRanges.some(
               ([rs, re2]) =>
@@ -341,15 +476,12 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
           ) {
             continue
           }
+          const spanFocused = rangeHasCursor(view, start, end, opts.readOnly)
           matchedSpanRanges.push([start, end])
           entries.push({ from: start + mark, to: end - mark, deco, priority: 2 })
-          if (isFocused) {
-            entries.push({ from: start, to: start + mark, deco: mutedMarkerDeco, priority: 3 })
-            entries.push({ from: end - mark, to: end, deco: mutedMarkerDeco, priority: 3 })
-          } else {
-            entries.push({ from: start, to: start + mark, deco: hideDeco, priority: 3 })
-            entries.push({ from: end - mark, to: end, deco: hideDeco, priority: 3 })
-          }
+          const mDeco = spanFocused ? mutedMarkerDeco : hideDeco
+          entries.push({ from: start, to: start + mark, deco: mDeco, priority: 3 })
+          entries.push({ from: end - mark, to: end, deco: mDeco, priority: 3 })
         }
       }
 
@@ -357,7 +489,6 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
     }
   }
 
-  // Sort strictly as required by RangeSetBuilder: by from asc, then startSide / priority
   entries.sort((a, b) => {
     if (a.from !== b.from) return a.from - b.from
     if (a.priority !== b.priority) return a.priority - b.priority
@@ -366,7 +497,6 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
 
   const builder = new RangeSetBuilder<Decoration>()
   for (const e of entries) {
-    // Guard against invalid ranges or duplicate replace conflicts
     if (e.from < 0 || e.to > doc.length || e.to < e.from) continue
     try {
       builder.add(e.from, e.to, e.deco)
@@ -393,15 +523,22 @@ export function livePreviewExtension(opts: LivePreviewOptions = {}): Extension {
     { decorations: (v) => v.decorations }
   )
 
-  const linkClickHandler = EditorView.domEventHandlers({
+  const clickHandler = EditorView.domEventHandlers({
     click(event) {
       const target = event.target as HTMLElement | null
+      const wikiEl = target?.closest?.('.tarz-cm-wikilink') as HTMLElement | null
+      if (wikiEl) {
+        const title = wikiEl.getAttribute('data-wiki')
+        if (title) {
+          event.preventDefault()
+          opts.onWikiLinkClick?.(title)
+          return true
+        }
+      }
       const linkEl = target?.closest?.('.tarz-cm-link') as HTMLElement | null
-      if (!linkEl) return false
-      const href = linkEl.getAttribute('data-href')
-      if (href && (opts.readOnly || event.metaKey || event.ctrlKey || event.detail === 1)) {
-        // In Read mode always open; in Live mode open when tapping link cleanly
-        if (opts.readOnly) {
+      if (linkEl) {
+        const href = linkEl.getAttribute('data-href')
+        if (href && (opts.readOnly || event.metaKey || event.ctrlKey)) {
           event.preventDefault()
           window.open(href, '_blank', 'noopener,noreferrer')
           return true
@@ -411,5 +548,5 @@ export function livePreviewExtension(opts: LivePreviewOptions = {}): Extension {
     },
   })
 
-  return [plugin, linkClickHandler]
+  return [plugin, clickHandler]
 }

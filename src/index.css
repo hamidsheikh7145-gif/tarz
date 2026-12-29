@@ -205,6 +205,24 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+html[data-ui-scale="compact"] {
+  --ui-scale: 0.85;
+  font-size: 13.6px;
+}
+html[data-ui-scale="snug"] {
+  --ui-scale: 0.92;
+  font-size: 14.72px;
+}
+html[data-ui-scale="default"],
+html {
+  --ui-scale: 1;
+  font-size: 16px;
+}
+html[data-ui-scale="large"] {
+  --ui-scale: 1.08;
+  font-size: 17.28px;
+}
+
 html,
 body {
   margin: 0;
@@ -213,7 +231,6 @@ body {
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
   font-family: var(--font-ui);
-  font-size: 16px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;

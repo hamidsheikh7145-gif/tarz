@@ -15,18 +15,26 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg', 'pwa-192.png', 'pwa-512.png', 'apple-touch-icon.png'],
       manifest: {
         id: manifestBase,
         name: 'Tarz',
         short_name: 'Tarz',
-        description: 'A tactile minimalist, offline-first notes manager and task studio.',
+        description: 'A tactile minimalist, offline-first notes manager, vault, and task studio.',
         start_url: manifestBase,
         scope: manifestBase,
         display: 'standalone',
         orientation: 'portrait',
         background_color: '#F2F5F9',
         theme_color: '#F2F5F9',
+        share_target: {
+          action: manifestBase,
+          method: 'GET',
+          params: {
+            title: 'share_title',
+            text: 'share_text',
+            url: 'share_url',
+          },
+        },
         icons: [
           {
             src: 'icon.svg',

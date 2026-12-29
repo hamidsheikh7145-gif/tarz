@@ -43,7 +43,7 @@ export function getBuiltInPluginRecords(): PluginRecord[] {
       name: 'Quick Templates',
       version: '1.0.0',
       author: 'Tarz',
-      description: 'Adds a toolbar button to insert date/time stamps, Daily Note, Meeting Notes, or a custom snippet.',
+      description: 'Adds a toolbar button to insert date/time stamps, Daily Note, Movie/Manga Review, or a custom snippet.',
       enabled: true,
       isBuiltIn: true,
       settings: {
