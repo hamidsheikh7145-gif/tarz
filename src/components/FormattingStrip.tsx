@@ -15,7 +15,10 @@ import {
   Redo2,
   Sparkles,
   Undo2,
+  Video,
 } from 'lucide-react'
+import type { CommandRecord } from '../db/database'
+import { getCommandIcon } from '../lib/commandIcons'
 import type { RegisteredToolbarButton } from '../plugins/types'
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
@@ -29,6 +32,7 @@ export type FormatAction =
   | 'bullet'
   | 'code'
   | 'image'
+  | 'youtube'
   | 'undo'
   | 'redo'
 
@@ -38,6 +42,8 @@ interface FormattingStripProps {
   canRedo: boolean
   pluginButtons?: RegisteredToolbarButton[]
   onPluginButtonPress?: (btn: RegisteredToolbarButton) => void
+  commandButtons?: CommandRecord[]
+  onCommandPress?: (cmd: CommandRecord) => void
   haptics?: boolean
 }
 
@@ -64,6 +70,8 @@ export function FormattingStrip({
   canRedo,
   pluginButtons = [],
   onPluginButtonPress,
+  commandButtons = [],
+  onCommandPress,
   haptics = true,
 }: FormattingStripProps) {
   const [bottomOffset, setBottomOffset] = useState(0)
@@ -101,6 +109,7 @@ export function FormattingStrip({
     { id: 'bullet', label: 'Bullet', icon: <List className="h-[17px] w-[17px]" strokeWidth={2} /> },
     { id: 'code', label: 'Code', icon: <Code className="h-[17px] w-[17px]" strokeWidth={2} /> },
     { id: 'image', label: 'Image', icon: <ImageIcon className="h-[17px] w-[17px]" strokeWidth={1.9} /> },
+    { id: 'youtube', label: 'YouTube', icon: <Video className="h-[17px] w-[17px]" strokeWidth={1.9} /> },
     {
       id: 'undo',
       label: 'Undo',
@@ -151,6 +160,40 @@ export function FormattingStrip({
             {item.icon}
           </motion.button>
         ))}
+
+        {commandButtons.length > 0 && (
+          <>
+            <span
+              className="mx-0.5 h-5 w-px shrink-0"
+              style={{ backgroundColor: 'var(--border-strong)' }}
+            />
+            {commandButtons.map((cmd) => {
+              const Icon = getCommandIcon(cmd.icon)
+              return (
+                <motion.button
+                  key={cmd.id}
+                  type="button"
+                  aria-label={cmd.name}
+                  title={cmd.name}
+                  whileTap={{ scale: TAP_SCALE.button }}
+                  transition={SPRINGS.tap}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    triggerHaptic(6, haptics)
+                    onCommandPress?.(cmd)
+                  }}
+                  className="flex h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-full cursor-pointer mx-0.5"
+                  style={{
+                    backgroundColor: `${cmd.color}22`,
+                    color: cmd.color,
+                  }}
+                >
+                  <Icon className="h-[16px] w-[16px]" strokeWidth={2} />
+                </motion.button>
+              )
+            })}
+          </>
+        )}
 
         {pluginButtons.length > 0 && (
           <>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   ArchiveRestore,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Database,
@@ -10,6 +11,7 @@ import {
   HardDriveUpload,
   Puzzle,
   Sparkles,
+  Terminal,
   Trash2,
 } from 'lucide-react'
 import {
@@ -19,6 +21,7 @@ import {
   cleanUnusedMedia,
   getStorageStats,
   type AppSettings,
+  type CommandRecord,
   type Folder,
   type FontId,
   type Note,
@@ -27,6 +30,7 @@ import {
   type ThemeId,
   type UiScaleId,
 } from '../db/database'
+import type { CommandHostBridge } from '../commands/runtime'
 import type { PluginSettingField } from '../plugins/types'
 import {
   exportAllNotesZip,
@@ -40,23 +44,34 @@ import { triggerHaptic } from '../lib/haptics'
 import { TactileToggle } from '../components/TactileToggle'
 import { ConfirmSheet } from '../components/ConfirmSheet'
 import { PluginsView } from '../components/PluginsView'
+import { CommandStudioView } from '../components/CommandStudioView'
+import { GoogleDriveSection } from '../components/GoogleDriveSection'
+import { BulkActionDock } from '../components/BulkActionDock'
+import { AnimatePresence } from 'framer-motion'
 
 interface SettingsViewProps {
   notes: Note[]
   folders: Folder[]
   tasks: TaskItem[]
   plugins: PluginRecord[]
+  commands: CommandRecord[]
+  commandBridge: CommandHostBridge
   pluginSettingSchemas: Record<string, PluginSettingField[]>
   pluginErrors: Record<string, string>
   settings: AppSettings
   showTrashInitially?: boolean
   showPluginsInitially?: boolean
+  showCommandsInitially?: boolean
   onBackFromTrash?: () => void
   onBackFromPlugins?: () => void
+  onBackFromCommands?: () => void
   onUpdateSettings: (changes: Partial<AppSettings>) => void
   onRestoreNote: (id: string) => void
+  onBulkRestoreNotes: (ids: string[]) => void
   onPermanentlyDeleteNote: (id: string) => void
+  onBulkPermanentlyDeleteNotes: (ids: string[]) => void
   onEmptyTrash: () => void
+  onSelectModeChange?: (active: boolean) => void
   onToast: (text: string) => void
 }
 
@@ -69,30 +84,57 @@ export function SettingsView({
   folders,
   tasks,
   plugins,
+  commands,
+  commandBridge,
   pluginSettingSchemas,
   pluginErrors,
   settings,
   showTrashInitially = false,
   showPluginsInitially = false,
+  showCommandsInitially = false,
   onBackFromTrash,
   onBackFromPlugins,
+  onBackFromCommands,
   onUpdateSettings,
   onRestoreNote,
+  onBulkRestoreNotes,
   onPermanentlyDeleteNote,
+  onBulkPermanentlyDeleteNotes,
   onEmptyTrash,
+  onSelectModeChange,
   onToast,
 }: SettingsViewProps) {
   const [inTrash, setInTrash] = useState(showTrashInitially)
   const [inPlugins, setInPlugins] = useState(showPluginsInitially)
+  const [inCommands, setInCommands] = useState(showCommandsInitially)
   const [busy, setBusy] = useState<string | null>(null)
   const [confirmPermanent, setConfirmPermanent] = useState<Note | null>(null)
+  const [confirmBulkPermanent, setConfirmBulkPermanent] = useState(false)
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false)
+  const [trashSelectMode, setTrashSelectMode] = useState(false)
+  const [trashSelectedIds, setTrashSelectedIds] = useState<Set<string>>(new Set())
   const [storageStats, setStorageStats] = useState({ dataBytes: 0, mediaBytes: 0, mediaCount: 0 })
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  const setTrashSelect = (active: boolean) => {
+    setTrashSelectMode(active)
+    if (!active) setTrashSelectedIds(new Set())
+    onSelectModeChange?.(active)
+  }
+
+  const toggleTrashSelect = (id: string) => {
+    triggerHaptic(5, settings.haptics)
+    setTrashSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
   useEffect(() => {
     void getStorageStats().then(setStorageStats)
-  }, [notes.length, tasks.length, plugins.length])
+  }, [notes.length, tasks.length, plugins.length, commands.length])
 
   const liveNotesCount = notes.filter((n) => n.deletedAt === null).length
   const trashedNotes = notes
@@ -145,6 +187,22 @@ export function SettingsView({
     }
   }
 
+  if (inCommands) {
+    return (
+      <CommandStudioView
+        commands={commands}
+        settings={settings}
+        bridge={commandBridge}
+        onUpdateSettings={onUpdateSettings}
+        onBack={() => {
+          setInCommands(false)
+          onBackFromCommands?.()
+        }}
+        onToast={onToast}
+      />
+    )
+  }
+
   if (inPlugins) {
     return (
       <PluginsView
@@ -163,45 +221,94 @@ export function SettingsView({
   }
 
   if (inTrash) {
+    const allTrashSelected =
+      trashedNotes.length > 0 && trashedNotes.every((n) => trashSelectedIds.has(n.id))
     return (
       <div className="flex flex-col px-4 pt-[calc(14px+env(safe-area-inset-top))] tarz-bottom-pad">
-        <header className="mb-4 flex items-center justify-between px-0.5">
-          <div className="flex items-center gap-2">
-            <motion.button
-              type="button"
-              whileTap={{ scale: TAP_SCALE.pill }}
-              transition={SPRINGS.tap}
-              onClick={() => {
-                setInTrash(false)
-                onBackFromTrash?.()
-              }}
-              className="inline-flex h-[36px] items-center gap-0.5 rounded-full pl-1.5 pr-3 text-[13px] font-semibold cursor-pointer"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                color: 'var(--ink-primary)',
-                boxShadow: 'var(--shadow-card)',
-              }}
-            >
-              <ChevronLeft className="h-4 w-4" strokeWidth={2.2} />
-              Back
-            </motion.button>
-            <h1
-              className="text-[21px] font-semibold tracking-[-0.02em]"
-              style={{ color: 'var(--ink-primary)' }}
-            >
-              Trash
-            </h1>
-          </div>
+        <header className="mb-4 flex items-center justify-between px-0.5 gap-2">
+          {trashSelectMode ? (
+            <div className="flex w-full items-center justify-between gap-2">
+              <span className="text-[16px] font-semibold tabular-nums" style={{ color: 'var(--ink-primary)' }}>
+                {trashSelectedIds.size} selected
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (allTrashSelected) setTrashSelectedIds(new Set())
+                    else setTrashSelectedIds(new Set(trashedNotes.map((n) => n.id)))
+                  }}
+                  className="h-[34px] rounded-full px-3 text-[12px] font-semibold cursor-pointer"
+                  style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
+                >
+                  {allTrashSelected ? 'Deselect All' : 'Select All'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTrashSelect(false)}
+                  className="h-[34px] rounded-full px-3.5 text-[12px] font-semibold cursor-pointer"
+                  style={{ backgroundColor: 'var(--ink-primary)', color: 'var(--ink-inverse)' }}
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center gap-2">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: TAP_SCALE.pill }}
+                  transition={SPRINGS.tap}
+                  onClick={() => {
+                    setInTrash(false)
+                    onBackFromTrash?.()
+                  }}
+                  className="inline-flex h-[36px] items-center gap-0.5 rounded-full pl-1.5 pr-3 text-[13px] font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--ink-primary)',
+                    boxShadow: 'var(--shadow-card)',
+                  }}
+                >
+                  <ChevronLeft className="h-4 w-4" strokeWidth={2.2} />
+                  Back
+                </motion.button>
+                <h1
+                  className="text-[21px] font-semibold tracking-[-0.02em]"
+                  style={{ color: 'var(--ink-primary)' }}
+                >
+                  Trash
+                </h1>
+              </div>
 
-          {trashedNotes.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setConfirmEmptyTrash(true)}
-              className="h-[36px] rounded-full px-3 text-[12.5px] font-semibold cursor-pointer"
-              style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--danger)' }}
-            >
-              Empty
-            </button>
+              {trashedNotes.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Select multiple trashed notes"
+                    onClick={() => setTrashSelect(true)}
+                    className="flex h-[36px] w-[36px] items-center justify-center rounded-full cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      color: 'var(--ink-primary)',
+                      boxShadow: 'var(--shadow-card)',
+                      border: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <CheckSquare className="h-4 w-4" strokeWidth={2} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmEmptyTrash(true)}
+                    className="h-[36px] rounded-full px-3 text-[12.5px] font-semibold cursor-pointer"
+                    style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--danger)' }}
+                  >
+                    Empty Trash
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </header>
 
@@ -213,44 +320,70 @@ export function SettingsView({
           </div>
         ) : (
           <div className="flex flex-col gap-2.5">
-            {trashedNotes.map((note) => (
-              <div key={note.id} className="tarz-card flex items-center justify-between gap-3 px-4 py-3.5">
-                <div className="min-w-0 flex-1">
-                  <div
-                    className="text-[14.5px] font-semibold truncate"
-                    style={{ color: 'var(--ink-primary)' }}
-                  >
-                    {note.title.trim() || 'Untitled note'}
+            {trashedNotes.map((note) => {
+              const selected = trashSelectedIds.has(note.id)
+              return (
+                <div
+                  key={note.id}
+                  onClick={() => {
+                    if (trashSelectMode) toggleTrashSelect(note.id)
+                  }}
+                  className={`tarz-card flex items-center justify-between gap-3 px-4 py-3.5 ${
+                    trashSelectMode ? 'cursor-pointer' : ''
+                  }`}
+                  style={selected ? { boxShadow: '0 0 0 2px var(--ink-primary)' } : undefined}
+                >
+                  {trashSelectMode && (
+                    <span
+                      className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
+                      style={{
+                        backgroundColor: selected ? 'var(--ink-primary)' : 'var(--bg-recessed)',
+                        color: 'var(--ink-inverse)',
+                        border: selected ? 'none' : '1.5px solid var(--border-strong)',
+                      }}
+                    >
+                      {selected ? '✓' : ''}
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className="text-[14.5px] font-semibold truncate"
+                      style={{ color: 'var(--ink-primary)' }}
+                    >
+                      {note.title.trim() || 'Untitled note'}
+                    </div>
+                    <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--ink-tertiary)' }}>
+                      Deleted {formatRelativeTime(note.deletedAt ?? note.updatedAt)}
+                    </div>
                   </div>
-                  <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--ink-tertiary)' }}>
-                    Deleted {formatRelativeTime(note.deletedAt ?? note.updatedAt)}
-                  </div>
+                  {!trashSelectMode && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        aria-label="Restore note"
+                        onClick={() => {
+                          triggerHaptic(7, settings.haptics)
+                          onRestoreNote(note.id)
+                        }}
+                        className="flex h-[38px] w-[38px] items-center justify-center rounded-full cursor-pointer"
+                        style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
+                      >
+                        <ArchiveRestore className="h-4 w-4" strokeWidth={1.9} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Delete permanently"
+                        onClick={() => setConfirmPermanent(note)}
+                        className="flex h-[38px] w-[38px] items-center justify-center rounded-full cursor-pointer"
+                        style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--danger)' }}
+                      >
+                        <Trash2 className="h-4 w-4" strokeWidth={1.9} />
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    aria-label="Restore note"
-                    onClick={() => {
-                      triggerHaptic(7, settings.haptics)
-                      onRestoreNote(note.id)
-                    }}
-                    className="flex h-[38px] w-[38px] items-center justify-center rounded-full cursor-pointer"
-                    style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
-                  >
-                    <ArchiveRestore className="h-4 w-4" strokeWidth={1.9} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Delete permanently"
-                    onClick={() => setConfirmPermanent(note)}
-                    className="flex h-[38px] w-[38px] items-center justify-center rounded-full cursor-pointer"
-                    style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--danger)' }}
-                  >
-                    <Trash2 className="h-4 w-4" strokeWidth={1.9} />
-                  </button>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
 
@@ -267,14 +400,55 @@ export function SettingsView({
         />
 
         <ConfirmSheet
+          open={confirmBulkPermanent}
+          title={`Delete ${trashSelectedIds.size} permanently?`}
+          description="Selected notes cannot be restored after permanent deletion."
+          confirmLabel="Delete forever"
+          destructive
+          onConfirm={() => {
+            onBulkPermanentlyDeleteNotes(Array.from(trashSelectedIds))
+            setTrashSelect(false)
+          }}
+          onCancel={() => setConfirmBulkPermanent(false)}
+        />
+
+        <ConfirmSheet
           open={confirmEmptyTrash}
           title="Empty Trash?"
           description={`Permanently delete all ${trashedNotes.length} notes in Trash?`}
           confirmLabel="Empty Trash"
           destructive
-          onConfirm={onEmptyTrash}
+          onConfirm={() => {
+            onEmptyTrash()
+            setTrashSelect(false)
+          }}
           onCancel={() => setConfirmEmptyTrash(false)}
         />
+
+        <AnimatePresence>
+          {trashSelectMode && trashSelectedIds.size > 0 && (
+            <BulkActionDock
+              actions={[
+                {
+                  id: 'restore',
+                  label: 'Restore Selected',
+                  icon: <ArchiveRestore className="h-[18px] w-[18px]" strokeWidth={1.9} />,
+                  onClick: () => {
+                    onBulkRestoreNotes(Array.from(trashSelectedIds))
+                    setTrashSelect(false)
+                  },
+                },
+                {
+                  id: 'delete-forever',
+                  label: 'Delete Forever',
+                  destructive: true,
+                  icon: <Trash2 className="h-[18px] w-[18px]" strokeWidth={1.9} />,
+                  onClick: () => setConfirmBulkPermanent(true),
+                },
+              ]}
+            />
+          )}
+        </AnimatePresence>
       </div>
     )
   }
@@ -500,40 +674,74 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Extensions / Plugins */}
+      {/* Extensions / Plugins & Commands */}
       <section className="flex flex-col gap-2">
         <h2 className="px-1 text-[13px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
           Extensions
         </h2>
-        <motion.button
-          type="button"
-          whileTap={{ scale: TAP_SCALE.card }}
-          transition={SPRINGS.tap}
-          onClick={() => {
-            triggerHaptic(6, settings.haptics)
-            setInPlugins(true)
-          }}
-          className="tarz-card flex h-[58px] w-full items-center justify-between px-4 text-left cursor-pointer"
-        >
-          <div className="flex items-center gap-3">
-            <span
-              className="flex h-9 w-9 items-center justify-center rounded-[12px]"
-              style={{ backgroundColor: 'var(--accent-coral-soft)', color: 'var(--accent-coral)' }}
-            >
-              <Puzzle className="h-[18px] w-[18px]" strokeWidth={1.9} />
-            </span>
-            <div>
-              <div className="text-[14.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
-                Plugins
-              </div>
-              <div className="text-[11.5px]" style={{ color: 'var(--ink-secondary)' }}>
-                {plugins.filter((p) => p.enabled).length} active · Built-in & custom JS
+        <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic(6, settings.haptics)
+              setInPlugins(true)
+            }}
+            className="flex h-[58px] w-full items-center justify-between px-4 text-left cursor-pointer active:bg-[var(--bg-recessed)]"
+          >
+            <div className="flex items-center gap-3">
+              <span
+                className="flex h-9 w-9 items-center justify-center rounded-[12px]"
+                style={{ backgroundColor: 'var(--accent-coral-soft)', color: 'var(--accent-coral)' }}
+              >
+                <Puzzle className="h-[18px] w-[18px]" strokeWidth={1.9} />
+              </span>
+              <div>
+                <div className="text-[14.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                  Plugins
+                </div>
+                <div className="text-[11.5px]" style={{ color: 'var(--ink-secondary)' }}>
+                  {plugins.filter((p) => p.enabled).length} active · Built-in & custom JS
+                </div>
               </div>
             </div>
-          </div>
-          <ChevronRight className="h-4 w-4" style={{ color: 'var(--ink-tertiary)' }} />
-        </motion.button>
+            <ChevronRight className="h-4 w-4" style={{ color: 'var(--ink-tertiary)' }} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic(6, settings.haptics)
+              setInCommands(true)
+            }}
+            className="flex h-[58px] w-full items-center justify-between px-4 text-left cursor-pointer active:bg-[var(--bg-recessed)]"
+          >
+            <div className="flex items-center gap-3">
+              <span
+                className="flex h-9 w-9 items-center justify-center rounded-[12px]"
+                style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
+              >
+                <Terminal className="h-[18px] w-[18px]" strokeWidth={1.9} />
+              </span>
+              <div>
+                <div className="text-[14.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                  Commands
+                </div>
+                <div className="text-[11.5px]" style={{ color: 'var(--ink-secondary)' }}>
+                  {commands.filter((c) => c.enabled).length} active · Scraper & script studio
+                </div>
+              </div>
+            </div>
+            <ChevronRight className="h-4 w-4" style={{ color: 'var(--ink-tertiary)' }} />
+          </button>
+        </div>
       </section>
+
+      {/* Google Drive Cloud Backup */}
+      <GoogleDriveSection
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        onToast={onToast}
+      />
 
       {/* Data Backup & Safety */}
       <section className="flex flex-col gap-2">
@@ -560,7 +768,7 @@ export function SettingsView({
                   Export All Notes (.zip)
                 </div>
                 <div className="text-[11.5px]" style={{ color: 'var(--ink-secondary)' }}>
-                  Clean .md files with frontmatter + tasks
+                  Markdown, Vault, commands, plugins & images
                 </div>
               </div>
             </div>
@@ -585,7 +793,7 @@ export function SettingsView({
                   Export Full JSON Backup
                 </div>
                 <div className="text-[11.5px]" style={{ color: 'var(--ink-secondary)' }}>
-                  Lossless notes, folders, tasks & settings
+                  Lossless notes, Vault, commands, tasks & settings
                 </div>
               </div>
             </div>

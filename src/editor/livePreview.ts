@@ -9,6 +9,7 @@ import {
 } from '@codemirror/view'
 import { acquireMediaUrl, extractMediaId, releaseMediaUrl } from '../lib/media'
 import { sanitizeUrl } from '../lib/markdown'
+import { isYouTubeStandaloneLine, type ParsedYouTube } from '../lib/youtube'
 
 export interface InlineImageClickPayload {
   src: string
@@ -206,6 +207,120 @@ class ImageWidget extends WidgetType {
   }
 }
 
+class YouTubeWidget extends WidgetType {
+  readonly info: ParsedYouTube
+  readonly lineFrom: number
+  readonly lineTo: number
+  readonly readOnly: boolean
+
+  constructor(info: ParsedYouTube, lineFrom: number, lineTo: number, readOnly: boolean) {
+    super()
+    this.info = info
+    this.lineFrom = lineFrom
+    this.lineTo = lineTo
+    this.readOnly = readOnly
+  }
+
+  eq(other: YouTubeWidget): boolean {
+    return (
+      other.info.id === this.info.id &&
+      other.info.startSeconds === this.info.startSeconds &&
+      other.lineFrom === this.lineFrom &&
+      other.lineTo === this.lineTo &&
+      other.readOnly === this.readOnly
+    )
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const card = document.createElement('span')
+    card.className = 'tarz-cm-yt-card'
+    card.setAttribute('contenteditable', 'false')
+
+    const playBtn = document.createElement('button')
+    playBtn.type = 'button'
+    playBtn.className = 'tarz-cm-yt-btn'
+    playBtn.setAttribute('aria-label', 'Play YouTube video')
+
+    const img = document.createElement('img')
+    img.className = 'tarz-cm-yt-thumb'
+    img.src = this.info.thumbnailUrl
+    img.alt = 'YouTube thumbnail'
+    img.loading = 'lazy'
+    playBtn.appendChild(img)
+
+    const scrim = document.createElement('span')
+    scrim.className = 'tarz-cm-yt-scrim'
+    const playCircle = document.createElement('span')
+    playCircle.className = 'tarz-cm-yt-play'
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('width', '20')
+    svg.setAttribute('height', '20')
+    svg.setAttribute('viewBox', '0 0 24 24')
+    svg.setAttribute('fill', 'currentColor')
+    svg.style.marginLeft = '2px'
+    const polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon')
+    polygon.setAttribute('points', '6 4 20 12 6 20 6 4')
+    svg.appendChild(polygon)
+    playCircle.appendChild(svg)
+    scrim.appendChild(playCircle)
+    playBtn.appendChild(scrim)
+
+    playBtn.addEventListener('mousedown', (e) => e.preventDefault())
+    playBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      const iframe = document.createElement('iframe')
+      iframe.className = 'tarz-cm-yt-iframe'
+      iframe.src = this.info.embedUrl
+      iframe.title = 'YouTube video player'
+      iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture'
+      iframe.allowFullscreen = true
+      iframe.loading = 'lazy'
+      card.innerHTML = ''
+      card.appendChild(iframe)
+    })
+
+    const actions = document.createElement('span')
+    actions.className = 'tarz-cm-yt-actions'
+
+    if (!this.readOnly) {
+      const editBtn = document.createElement('button')
+      editBtn.type = 'button'
+      editBtn.className = 'tarz-cm-yt-pill'
+      editBtn.textContent = 'Edit URL'
+      editBtn.addEventListener('mousedown', (e) => e.preventDefault())
+      editBtn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        view.dispatch({
+          selection: { anchor: this.lineTo },
+          scrollIntoView: true,
+        })
+        view.focus()
+      })
+      actions.appendChild(editBtn)
+    }
+
+    const openLink = document.createElement('a')
+    openLink.className = 'tarz-cm-yt-pill'
+    openLink.href = this.info.canonicalUrl
+    openLink.target = '_blank'
+    openLink.rel = 'noopener noreferrer'
+    openLink.textContent = 'Open'
+    openLink.addEventListener('mousedown', (e) => e.stopPropagation())
+    openLink.addEventListener('click', (e) => e.stopPropagation())
+    actions.appendChild(openLink)
+
+    card.appendChild(playBtn)
+    card.appendChild(actions)
+    return card
+  }
+
+  ignoreEvent(): boolean {
+    return true
+  }
+}
+
 const headingLineDecos = {
   1: Decoration.line({ class: 'tarz-cm-h1' }),
   2: Decoration.line({ class: 'tarz-cm-h2' }),
@@ -277,6 +392,25 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
         entries.push({ from: line.from, to: line.from, deco: codeBlockLineDeco, priority: 0 })
         lineNo++
         continue
+      }
+
+      // Standalone YouTube URL or ![yt](url) facade
+      const ytInfo = isYouTubeStandaloneLine(text)
+      if (ytInfo) {
+        if (!isLineFocused) {
+          entries.push({
+            from: line.from,
+            to: line.to,
+            deco: Decoration.replace({
+              widget: new YouTubeWidget(ytInfo, line.from, line.to, Boolean(opts.readOnly)),
+            }),
+            priority: 2,
+          })
+          lineNo++
+          continue
+        } else {
+          entries.push({ from: line.from, to: line.to, deco: mutedMarkerDeco, priority: 2 })
+        }
       }
 
       // Headings (#, ##, ###)

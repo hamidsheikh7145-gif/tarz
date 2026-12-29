@@ -87,6 +87,14 @@ class TarzPluginManager {
     this.bridge = next
   }
 
+  getActiveNote(): Note | null {
+    return this.bridge.getActiveNote()
+  }
+
+  insertTextToActiveEditor(text: string): void {
+    this.bridge.insertText(text)
+  }
+
   getSnapshot(): PluginRuntimeSnapshot {
     return this.snapshot
   }

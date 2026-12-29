@@ -17,10 +17,12 @@ import {
   Star,
   Unlock,
   X,
+  Video,
 } from 'lucide-react'
 import {
   FONT_META,
   type AppSettings,
+  type CommandRecord,
   type Folder,
   type Note,
   type PluginRecord,
@@ -31,6 +33,7 @@ import { pluginManager } from '../plugins/manager'
 import type { RegisteredToolbarButton } from '../plugins/types'
 import { getReadingStats } from '../lib/dates'
 import { compressAndSaveImage, fetchAndSaveImageUrl } from '../lib/media'
+import { parseYouTubeUrl } from '../lib/youtube'
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 import { exportSingleNoteMarkdown } from '../lib/backup'
@@ -55,6 +58,8 @@ interface EditorViewProps {
   plugins: PluginRecord[]
   pluginExtensions: Extension[]
   pluginToolbarButtons: RegisteredToolbarButton[]
+  editorCommands: CommandRecord[]
+  onRunCommand: (cmd: CommandRecord) => void
   onBack: (latestNote: { title: string; body: string }) => void
   onSaveNote: (id: string, changes: Partial<Note>) => Promise<void>
   onUpdateSettings: (changes: Partial<AppSettings>) => void
@@ -77,6 +82,8 @@ export function EditorView({
   plugins,
   pluginExtensions,
   pluginToolbarButtons,
+  editorCommands,
+  onRunCommand,
   onBack,
   onSaveNote,
   onUpdateSettings,
@@ -98,6 +105,8 @@ export function EditorView({
   const [imageSheetOpen, setImageSheetOpen] = useState(false)
   const [imageUrlDraft, setImageUrlDraft] = useState('')
   const [imageBusy, setImageBusy] = useState(false)
+  const [youtubeSheetOpen, setVideoSheetOpen] = useState(false)
+  const [youtubeUrlDraft, setVideoUrlDraft] = useState('')
   const [lightboxTarget, setLightboxTarget] = useState<LightboxTarget | null>(null)
   const [wikiTrigger, setWikiTrigger] = useState<WikiTriggerState | null>(null)
   const [tagInputOpen, setTagInputOpen] = useState(false)
@@ -293,7 +302,25 @@ export function EditorView({
       setImageSheetOpen(true)
       return
     }
+    if (action === 'youtube') {
+      setVideoSheetOpen(true)
+      return
+    }
     editorRef.current?.applyFormat(action)
+  }
+
+  const handleInsertYouTube = () => {
+    const clean = youtubeUrlDraft.trim()
+    const parsed = parseYouTubeUrl(clean)
+    if (!parsed) {
+      onToast('Enter a valid YouTube URL (watch, youtu.be, or shorts)')
+      return
+    }
+    editorRef.current?.insertText(`\n${parsed.canonicalUrl}\n`)
+    setVideoUrlDraft('')
+    setVideoSheetOpen(false)
+    triggerHaptic(7, settings.haptics)
+    onToast('Embedded YouTube video card')
   }
 
   const handlePluginButtonPress = (btn: RegisteredToolbarButton) => {
@@ -829,16 +856,24 @@ export function EditorView({
         )}
 
         {/* Keyboard-aware Formatting Strip */}
-        {mode !== 'read' && !note.locked && !aaOpen && !folderPickerOpen && !templatesOpen && !imageSheetOpen && (
-          <FormattingStrip
-            onAction={handleFormatAction}
-            canUndo={canUndo}
-            canRedo={canRedo}
-            pluginButtons={pluginToolbarButtons}
-            onPluginButtonPress={handlePluginButtonPress}
-            haptics={settings.haptics}
-          />
-        )}
+        {mode !== 'read' &&
+          !note.locked &&
+          !aaOpen &&
+          !folderPickerOpen &&
+          !templatesOpen &&
+          !imageSheetOpen &&
+          !youtubeSheetOpen && (
+            <FormattingStrip
+              onAction={handleFormatAction}
+              canUndo={canUndo}
+              canRedo={canRedo}
+              pluginButtons={pluginToolbarButtons}
+              onPluginButtonPress={handlePluginButtonPress}
+              commandButtons={editorCommands}
+              onCommandPress={onRunCommand}
+              haptics={settings.haptics}
+            />
+          )}
       </div>
 
       {/* Hidden gallery image picker */}
@@ -849,6 +884,54 @@ export function EditorView({
         className="hidden"
         onChange={handleGalleryFile}
       />
+
+      {/* Insert YouTube Video Spring Sheet */}
+      <SpringSheet
+        open={youtubeSheetOpen}
+        onClose={() => setVideoSheetOpen(false)}
+        ariaLabel="Embed YouTube video"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            handleInsertYouTube()
+          }}
+          className="flex flex-col gap-3 pb-2"
+        >
+          <div className="flex items-center gap-2 px-1">
+            <Video className="h-4 w-4" style={{ color: 'var(--accent-coral)' }} />
+            <h3 className="text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+              Embed YouTube Video
+            </h3>
+          </div>
+          <p className="px-1 text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+            Paste any watch, youtu.be, or shorts URL. Loads as a lightweight tap-to-play card.
+          </p>
+          <input
+            autoFocus
+            type="url"
+            value={youtubeUrlDraft}
+            onChange={(e) => setVideoUrlDraft(e.target.value)}
+            placeholder="https://youtu.be/... or youtube.com/watch?v=..."
+            className="h-[46px] w-full rounded-[14px] px-3.5 text-[14.5px] outline-none"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              color: 'var(--ink-primary)',
+              border: '1px solid var(--border-strong)',
+            }}
+          />
+          <motion.button
+            type="submit"
+            whileTap={{ scale: TAP_SCALE.button }}
+            transition={SPRINGS.tap}
+            disabled={!youtubeUrlDraft.trim()}
+            className="h-[46px] w-full rounded-full text-[14.5px] font-semibold cursor-pointer disabled:opacity-40"
+            style={{ backgroundColor: 'var(--ink-primary)', color: 'var(--ink-inverse)' }}
+          >
+            Insert Video Card
+          </motion.button>
+        </form>
+      </SpringSheet>
 
       {/* Insert Image Spring Sheet */}
       <SpringSheet

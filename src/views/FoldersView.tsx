@@ -1,12 +1,16 @@
 import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
+  CheckSquare,
   ChevronLeft,
   FolderClosed,
+  FolderInput,
   Hash,
   Pencil,
+  Pin,
   Plus,
   Trash2,
+  Download,
 } from 'lucide-react'
 import {
   FOLDER_COLORS,
@@ -17,6 +21,7 @@ import {
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 import { NoteCard } from '../components/NoteCard'
+import { BulkActionDock } from '../components/BulkActionDock'
 import { SpringSheet } from '../components/SpringSheet'
 import { ConfirmSheet } from '../components/ConfirmSheet'
 
@@ -31,6 +36,11 @@ interface FoldersViewProps {
   onDeleteFolder: (id: string) => Promise<void>
   onCreateNoteInFolder: (folderId: string | null) => void
   onDeleteNote: (note: Note) => void
+  onBulkPin: (ids: string[]) => void
+  onBulkMove: (ids: string[], folderId: string | null) => void
+  onBulkExport: (ids: string[]) => void
+  onBulkDelete: (ids: string[]) => void
+  onSelectModeChange?: (active: boolean) => void
   onOpenTrash: () => void
 }
 
@@ -45,6 +55,11 @@ export function FoldersView({
   onDeleteFolder,
   onCreateNoteInFolder,
   onDeleteNote,
+  onBulkPin,
+  onBulkMove,
+  onBulkExport,
+  onBulkDelete,
+  onSelectModeChange,
   onOpenTrash,
 }: FoldersViewProps) {
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null)
@@ -54,6 +69,26 @@ export function FoldersView({
   const [folderName, setFolderName] = useState('')
   const [folderColor, setFolderColor] = useState<string>(FOLDER_COLORS[0].hex)
   const [confirmDelete, setConfirmDelete] = useState<Folder | null>(null)
+  const [actionNote, setActionNote] = useState<Note | null>(null)
+  const [selectMode, setSelectMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [bulkMoveOpen, setBulkMoveOpen] = useState(false)
+
+  const setSelectActive = (active: boolean, initialId?: string) => {
+    setSelectMode(active)
+    setSelectedIds(active && initialId ? new Set([initialId]) : new Set())
+    onSelectModeChange?.(active)
+  }
+
+  const toggleSelectId = (id: string) => {
+    triggerHaptic(5, settings.haptics)
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   const liveNotes = useMemo(
     () => notes.filter((n) => n.deletedAt === null && !n.archived),
@@ -121,69 +156,121 @@ export function FoldersView({
   }
 
   const inDetail = selectedFolderId !== null || selectedTag !== null
+  const allFilteredSelected =
+    filteredNotes.length > 0 && filteredNotes.every((n) => selectedIds.has(n.id))
 
   return (
     <div className="flex flex-col px-4 pt-[calc(14px+env(safe-area-inset-top))] tarz-bottom-pad">
       <header className="mb-4 flex items-center justify-between px-0.5">
-        {inDetail ? (
-          <div className="flex items-center gap-2 min-w-0">
-            <motion.button
-              type="button"
-              whileTap={{ scale: TAP_SCALE.pill }}
-              transition={SPRINGS.tap}
-              onClick={() => {
-                setSelectedFolderId(null)
-                setSelectedTag(null)
-              }}
-              className="inline-flex h-[36px] shrink-0 items-center gap-0.5 rounded-full pl-1.5 pr-3 text-[13px] font-semibold cursor-pointer"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                color: 'var(--ink-primary)',
-                boxShadow: 'var(--shadow-card)',
-              }}
-            >
-              <ChevronLeft className="h-4 w-4" strokeWidth={2.2} />
-              All
-            </motion.button>
-            <h1
-              className="text-[20px] font-semibold tracking-[-0.02em] truncate"
-              style={{ color: 'var(--ink-primary)' }}
-            >
-              {activeFolder ? activeFolder.name : `#${selectedTag}`}
-            </h1>
+        {selectMode ? (
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className="text-[16px] font-semibold tabular-nums" style={{ color: 'var(--ink-primary)' }}>
+              {selectedIds.size} selected
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (allFilteredSelected) setSelectedIds(new Set())
+                  else setSelectedIds(new Set(filteredNotes.map((n) => n.id)))
+                }}
+                className="h-[34px] rounded-full px-3 text-[12px] font-semibold cursor-pointer"
+                style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
+              >
+                {allFilteredSelected ? 'Deselect All' : 'Select All'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectActive(false)}
+                className="h-[34px] rounded-full px-3.5 text-[12px] font-semibold cursor-pointer"
+                style={{ backgroundColor: 'var(--ink-primary)', color: 'var(--ink-inverse)' }}
+              >
+                Done
+              </button>
+            </div>
           </div>
         ) : (
-          <h1
-            className="text-[23px] font-semibold tracking-[-0.025em] leading-none"
-            style={{ color: 'var(--ink-primary)' }}
-          >
-            Folders
-          </h1>
-        )}
+          <>
+            {inDetail ? (
+              <div className="flex items-center gap-2 min-w-0">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: TAP_SCALE.pill }}
+                  transition={SPRINGS.tap}
+                  onClick={() => {
+                    setSelectedFolderId(null)
+                    setSelectedTag(null)
+                    if (selectMode) setSelectActive(false)
+                  }}
+                  className="inline-flex h-[36px] shrink-0 items-center gap-0.5 rounded-full pl-1.5 pr-3 text-[13px] font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--ink-primary)',
+                    boxShadow: 'var(--shadow-card)',
+                  }}
+                >
+                  <ChevronLeft className="h-4 w-4" strokeWidth={2.2} />
+                  All
+                </motion.button>
+                <h1
+                  className="text-[20px] font-semibold tracking-[-0.02em] truncate"
+                  style={{ color: 'var(--ink-primary)' }}
+                >
+                  {activeFolder ? activeFolder.name : `#${selectedTag}`}
+                </h1>
+              </div>
+            ) : (
+              <h1
+                className="text-[23px] font-semibold tracking-[-0.025em] leading-none"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                Folders
+              </h1>
+            )}
 
-        <motion.button
-          type="button"
-          whileTap={{ scale: TAP_SCALE.button }}
-          transition={SPRINGS.tap}
-          onClick={() => {
-            if (activeFolder) {
-              onCreateNoteInFolder(activeFolder.id)
-            } else {
-              openCreateSheet()
-            }
-          }}
-          aria-label={activeFolder ? 'New note in folder' : 'Create folder'}
-          className="inline-flex h-[38px] items-center gap-1 rounded-full px-3.5 text-[13px] font-semibold cursor-pointer shrink-0"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            color: 'var(--ink-primary)',
-            boxShadow: 'var(--shadow-card)',
-            border: '1px solid var(--border-hairline)',
-          }}
-        >
-          <Plus className="h-4 w-4" strokeWidth={2.2} />
-          {activeFolder ? 'Note' : 'New'}
-        </motion.button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {inDetail && filteredNotes.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="Select multiple notes"
+                  onClick={() => setSelectActive(true)}
+                  className="flex h-[38px] w-[38px] items-center justify-center rounded-full cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--ink-primary)',
+                    boxShadow: 'var(--shadow-card)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <CheckSquare className="h-4 w-4" strokeWidth={2} />
+                </button>
+              )}
+              <motion.button
+                type="button"
+                whileTap={{ scale: TAP_SCALE.button }}
+                transition={SPRINGS.tap}
+                onClick={() => {
+                  if (activeFolder) {
+                    onCreateNoteInFolder(activeFolder.id)
+                  } else {
+                    openCreateSheet()
+                  }
+                }}
+                aria-label={activeFolder ? 'New note in folder' : 'Create folder'}
+                className="inline-flex h-[38px] items-center gap-1 rounded-full px-3.5 text-[13px] font-semibold cursor-pointer shrink-0"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--ink-primary)',
+                  boxShadow: 'var(--shadow-card)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <Plus className="h-4 w-4" strokeWidth={2.2} />
+                {activeFolder ? 'Note' : 'New'}
+              </motion.button>
+            </div>
+          </>
+        )}
       </header>
 
       <AnimatePresence mode="wait" initial={false}>
@@ -222,9 +309,12 @@ export function FoldersView({
                   folder={note.folderId ? folders.find((f) => f.id === note.folderId) : undefined}
                   viewMode="list"
                   compact={settings.compactCards}
+                  selectMode={selectMode}
+                  selected={selectedIds.has(note.id)}
+                  onToggleSelect={toggleSelectId}
                   onOpen={onOpenNote}
                   onPinToggle={onPinToggle}
-                  onMore={(n) => onDeleteNote(n)}
+                  onMore={(n) => setActionNote(n)}
                 />
               ))
             )}
@@ -474,7 +564,7 @@ export function FoldersView({
       <ConfirmSheet
         open={confirmDelete !== null}
         title={`Delete “${confirmDelete?.name ?? ''}”?`}
-        description="Notes inside this folder will be kept safe and moved to No folder."
+        description="Notes inside this folder will be kept safe and moved to Uncategorized."
         confirmLabel="Delete folder"
         destructive
         onConfirm={() => {
@@ -484,6 +574,146 @@ export function FoldersView({
         }}
         onCancel={() => setConfirmDelete(null)}
       />
+
+      {/* Note Action Sheet */}
+      <SpringSheet
+        open={actionNote !== null}
+        onClose={() => setActionNote(null)}
+        ariaLabel="Note actions"
+      >
+        {actionNote && (
+          <div className="flex flex-col gap-1.5 pb-2">
+            <h3 className="px-2 pb-1 text-[15px] font-semibold truncate" style={{ color: 'var(--ink-primary)' }}>
+              {actionNote.title.trim() || 'Untitled note'}
+            </h3>
+            <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  onPinToggle(actionNote)
+                  setActionNote(null)
+                }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <Pin className="h-4 w-4" />
+                {actionNote.pinned ? 'Unpin' : 'Pin note'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = actionNote.id
+                  setActionNote(null)
+                  setSelectActive(true, id)
+                }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <CheckSquare className="h-4 w-4" />
+                Select Multiple
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteNote(actionNote)
+                  setActionNote(null)
+                }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--danger)' }}
+              >
+                <Trash2 className="h-4 w-4" />
+                Move to Trash
+              </button>
+            </div>
+          </div>
+        )}
+      </SpringSheet>
+
+      {/* Bulk Move Folder Sheet */}
+      <SpringSheet
+        open={bulkMoveOpen}
+        onClose={() => setBulkMoveOpen(false)}
+        ariaLabel="Move selected notes"
+      >
+        <div className="flex flex-col gap-2 pb-2">
+          <h3 className="px-1 text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+            Move {selectedIds.size} selected
+          </h3>
+          <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => {
+                onBulkMove(Array.from(selectedIds), null)
+                setBulkMoveOpen(false)
+                setSelectActive(false)
+              }}
+              className="flex h-[48px] w-full items-center justify-between px-4 text-[14px] font-medium cursor-pointer"
+              style={{ color: 'var(--ink-primary)' }}
+            >
+              <span>Uncategorized</span>
+            </button>
+            {folders.map((folder) => (
+              <button
+                key={folder.id}
+                type="button"
+                onClick={() => {
+                  onBulkMove(Array.from(selectedIds), folder.id)
+                  setBulkMoveOpen(false)
+                  setSelectActive(false)
+                }}
+                className="flex h-[48px] w-full items-center gap-2.5 px-4 text-[14px] font-medium cursor-pointer"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: folder.color }} />
+                {folder.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      </SpringSheet>
+
+      <AnimatePresence>
+        {selectMode && selectedIds.size > 0 && (
+          <BulkActionDock
+            actions={[
+              {
+                id: 'pin',
+                label: 'Pin',
+                icon: <Pin className="h-[18px] w-[18px]" strokeWidth={1.9} />,
+                onClick: () => {
+                  onBulkPin(Array.from(selectedIds))
+                  setSelectActive(false)
+                },
+              },
+              {
+                id: 'move',
+                label: 'Move',
+                icon: <FolderInput className="h-[18px] w-[18px]" strokeWidth={1.9} />,
+                onClick: () => setBulkMoveOpen(true),
+              },
+              {
+                id: 'export',
+                label: 'Export',
+                icon: <Download className="h-[18px] w-[18px]" strokeWidth={1.9} />,
+                onClick: () => {
+                  onBulkExport(Array.from(selectedIds))
+                  setSelectActive(false)
+                },
+              },
+              {
+                id: 'delete',
+                label: 'Delete',
+                destructive: true,
+                icon: <Trash2 className="h-[18px] w-[18px]" strokeWidth={1.9} />,
+                onClick: () => {
+                  onBulkDelete(Array.from(selectedIds))
+                  setSelectActive(false)
+                },
+              },
+            ]}
+          />
+        )}
+      </AnimatePresence>
     </div>
   )
 }

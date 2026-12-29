@@ -4,6 +4,11 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import {
   DEFAULT_SETTINGS,
   THEME_META,
+  bulkPermanentlyDeleteNotes,
+  bulkRestoreNotes,
+  bulkSoftDeleteNotes,
+  bulkUpdateNotes,
+  computeLocalDataHash,
   createFolder,
   createNote,
   createShelf,
@@ -28,10 +33,17 @@ import {
   updateVaultItem,
   upsertVaultItem,
   type AppSettings,
+  type CommandRecord,
   type Note,
   type VaultItem,
 } from './db/database'
-import { exportSingleNoteMarkdown } from './lib/backup'
+import { ensureDefaultCommandsSeeded } from './commands/starters'
+import { runCommandScript, type CommandHostBridge } from './commands/runtime'
+import {
+  exportSelectedNotesZip,
+  exportSingleNoteMarkdown,
+} from './lib/backup'
+import { getGDriveSession, uploadBackupToDrive } from './lib/gdrive'
 import { extractChecklistItems, toggleMarkdownCheckboxLine } from './lib/markdown'
 import { revokeAllMediaUrls } from './lib/media'
 import { SPRINGS } from './lib/motion'
@@ -40,6 +52,11 @@ import { ensureBuiltInPluginsSeeded, pluginManager } from './plugins/manager'
 import { FloatingDock, type DockTab } from './components/FloatingDock'
 import { SearchOverlay } from './components/SearchOverlay'
 import { Toast, type ToastMessage } from './components/Toast'
+import {
+  PromptFormSheet,
+  type ActivePromptRequest,
+  type PromptField,
+} from './components/PromptFormSheet'
 import { HomeView } from './views/HomeView'
 import { FoldersView } from './views/FoldersView'
 
@@ -68,15 +85,22 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false)
   const [showTrashInSettings, setShowTrashInSettings] = useState(false)
   const [showPluginsInSettings, setShowPluginsInSettings] = useState(false)
+  const [showCommandsInSettings, setShowCommandsInSettings] = useState(false)
+  const [multiSelectActive, setMultiSelectActive] = useState(false)
   const [scrolledDeep, setScrolledDeep] = useState(false)
   const [toast, setToast] = useState<ToastMessage | null>(null)
-  const toastTimerRef = useRef<number | null>(null)
+  const [promptRequest, setPromptRequest] = useState<ActivePromptRequest | null>(null)
 
-  // Seed IndexedDB, built-in plugins, and default Vault shelves safely
+  const toastTimerRef = useRef<number | null>(null)
+  const newEmptyNoteIdsRef = useRef<Set<string>>(new Set())
+  const autoBackupBusyRef = useRef(false)
+
+  // Seed IndexedDB, built-in plugins, default Vault shelves, and starter commands safely
   useEffect(() => {
     void ensureDatabaseSeeded()
       .then(() => ensureBuiltInPluginsSeeded())
       .then(() => ensureDefaultShelvesSeeded())
+      .then(() => ensureDefaultCommandsSeeded())
       .then(async () => {
         // Handle Android Chrome PWA share_target quick draft creation
         const params = new URLSearchParams(window.location.search)
@@ -90,7 +114,6 @@ export function App() {
             body: bodyParts,
             tags: ['shared'],
           })
-          // Strip share query params cleanly without reloading
           params.delete('share_title')
           params.delete('share_text')
           params.delete('share_url')
@@ -114,6 +137,11 @@ export function App() {
   const tasks = useLiveQuery(() => db.tasks.toArray(), [], []) ?? []
   const shelves = useLiveQuery(() => db.shelves.orderBy('order').toArray(), [], []) ?? []
   const vaultItems = useLiveQuery(() => db.vaultItems.toArray(), [], []) ?? []
+  const rawCommands = useLiveQuery(() => db.commands.toArray(), [], []) ?? []
+  const commands = useMemo(
+    () => [...rawCommands].sort((a, b) => a.order - b.order || a.createdAt - b.createdAt),
+    [rawCommands]
+  )
   const rawPlugins = useLiveQuery(() => db.plugins.toArray(), [], []) ?? []
   const plugins = useMemo(
     () => [...rawPlugins].sort((a, b) => a.createdAt - b.createdAt),
@@ -121,6 +149,9 @@ export function App() {
   )
   const settingsRecord = useLiveQuery(() => db.settings.get('preferences'), [], undefined)
   const settings: AppSettings = settingsRecord ?? DEFAULT_SETTINGS
+
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
 
   const [pluginRuntime, setPluginRuntime] = useState(() => pluginManager.getSnapshot())
   useEffect(() => {
@@ -146,6 +177,18 @@ export function App() {
     return () => window.removeEventListener('scroll', onScroll)
   }, [])
 
+  // Android Back gesture / hash sync
+  const overlayStateRef = useRef({
+    searchOpen: false,
+    promptOpen: false,
+    settingsSub: false,
+  })
+  overlayStateRef.current = {
+    searchOpen,
+    promptOpen: promptRequest !== null,
+    settingsSub: showTrashInSettings || showPluginsInSettings || showCommandsInSettings,
+  }
+
   useEffect(() => {
     const syncFromHash = () => {
       const h = window.location.hash.replace(/^#\/?/, '')
@@ -166,6 +209,54 @@ export function App() {
     return () => window.removeEventListener('hashchange', syncFromHash)
   }, [])
 
+  useEffect(() => {
+    const onPopState = () => {
+      if (overlayStateRef.current.promptOpen) {
+        setPromptRequest((prev) => {
+          prev?.resolve(null)
+          return null
+        })
+        return
+      }
+      if (overlayStateRef.current.searchOpen) {
+        setSearchOpen(false)
+        return
+      }
+      if (overlayStateRef.current.settingsSub) {
+        setShowTrashInSettings(false)
+        setShowPluginsInSettings(false)
+        setShowCommandsInSettings(false)
+      }
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  // Quiet Smart Auto-Backup to Google Drive when enabled & token is valid
+  useEffect(() => {
+    if (!ready || !settings.gdriveAutoBackup) return
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        if (autoBackupBusyRef.current) return
+        const session = getGDriveSession()
+        if (!session.token) return
+        try {
+          const hash = await computeLocalDataHash()
+          if (hash === settingsRef.current.gdriveLastDataHash) return
+          autoBackupBusyRef.current = true
+          await uploadBackupToDrive({
+            keepLatest5: settingsRef.current.gdriveKeepLatest5 !== false,
+          })
+        } catch {
+          // Silent on auto-backup; user sees status in Settings -> Google Drive
+        } finally {
+          autoBackupBusyRef.current = false
+        }
+      })()
+    }, 6000)
+    return () => window.clearTimeout(timer)
+  }, [ready, settings.gdriveAutoBackup, notes.length, vaultItems.length, tasks.length, commands.length, plugins.length])
+
   const showToast = useCallback(
     (text: string, options?: { actionLabel?: string; onAction?: () => void }) => {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
@@ -183,6 +274,35 @@ export function App() {
     []
   )
 
+  const promptFields = useCallback((title: string, fields: PromptField[]) => {
+    return new Promise<Record<string, string> | null>((resolve) => {
+      window.history.pushState({ tarzOverlay: 'prompt' }, '')
+      setPromptRequest({ title, fields, resolve })
+    })
+  }, [])
+
+  const commandBridge = useMemo<CommandHostBridge>(
+    () => ({
+      getActiveNote: () => pluginManager.getActiveNote(),
+      insertText: (text: string) => pluginManager.insertTextToActiveEditor(text),
+      toast: (msg: string) => showToast(msg),
+      promptFields,
+      getProxyUrl: () => settingsRef.current.proxyUrl || '',
+    }),
+    [promptFields, showToast]
+  )
+
+  const handleRunCommand = useCallback(
+    async (cmd: CommandRecord) => {
+      triggerHaptic(7, settingsRef.current.haptics)
+      const res = await runCommandScript(cmd, commandBridge)
+      if (!res.ok && res.error) {
+        showToast(`${cmd.name}: ${res.error}`)
+      }
+    },
+    [commandBridge, showToast]
+  )
+
   const handleOpenNote = useCallback((id: string) => {
     setOpenNoteId(id)
     window.location.hash = `#/note/${id}`
@@ -192,6 +312,8 @@ export function App() {
     setActiveTab(tab)
     setShowTrashInSettings(false)
     setShowPluginsInSettings(false)
+    setShowCommandsInSettings(false)
+    setMultiSelectActive(false)
     setOpenNoteId(null)
     window.scrollTo({ top: 0, behavior: 'smooth' })
     window.location.hash = `#/${tab}`
@@ -204,6 +326,9 @@ export function App() {
         body: template === 'checklist' ? '- [ ] ' : '',
         folderId,
       })
+      if (template === 'note') {
+        newEmptyNoteIdsRef.current.add(created.id)
+      }
       pluginManager.emitEvent('note:create', created)
       handleOpenNote(created.id)
     },
@@ -216,9 +341,19 @@ export function App() {
       setOpenNoteId(null)
       window.location.hash = `#/${activeTab}`
 
-      if (closingId && settings.autoArchiveEmpty && !latest.title.trim() && !latest.body.trim()) {
-        await updateNote(closingId, { archived: true })
-        showToast('Empty draft moved to Archive')
+      if (closingId && !latest.title.trim() && !latest.body.trim()) {
+        if (newEmptyNoteIdsRef.current.has(closingId)) {
+          newEmptyNoteIdsRef.current.delete(closingId)
+          await permanentlyDeleteNote(closingId)
+          showToast('Discarded empty draft')
+          return
+        }
+        if (settings.autoArchiveEmpty) {
+          await updateNote(closingId, { archived: true })
+          showToast('Empty draft moved to Archive')
+        }
+      } else if (closingId) {
+        newEmptyNoteIdsRef.current.delete(closingId)
       }
     },
     [openNoteId, activeTab, settings.autoArchiveEmpty, showToast]
@@ -240,6 +375,51 @@ export function App() {
       })
     },
     [openNoteId, activeTab, settings.haptics, showToast]
+  )
+
+  const handleBulkPin = useCallback(
+    async (ids: string[]) => {
+      const selected = notes.filter((n) => ids.includes(n.id))
+      const shouldPin = selected.some((n) => !n.pinned)
+      await bulkUpdateNotes(ids, { pinned: shouldPin })
+      triggerHaptic(8, settings.haptics)
+      showToast(shouldPin ? `Pinned ${ids.length} notes` : `Unpinned ${ids.length} notes`)
+    },
+    [notes, settings.haptics, showToast]
+  )
+
+  const handleBulkMove = useCallback(
+    async (ids: string[], folderId: string | null) => {
+      await bulkUpdateNotes(ids, { folderId })
+      triggerHaptic(8, settings.haptics)
+      showToast(`Moved ${ids.length} notes`)
+    },
+    [settings.haptics, showToast]
+  )
+
+  const handleBulkExport = useCallback(
+    async (ids: string[]) => {
+      try {
+        const noteCount = await exportSelectedNotesZip(ids)
+        triggerHaptic(8, settings.haptics)
+        showToast(`Exported ${noteCount} notes (.zip)`)
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Export failed')
+      }
+    },
+    [settings.haptics, showToast]
+  )
+
+  const handleBulkDelete = useCallback(
+    async (ids: string[]) => {
+      await bulkSoftDeleteNotes(ids)
+      triggerHaptic(10, settings.haptics)
+      showToast(`Moved ${ids.length} notes to Trash`, {
+        actionLabel: 'Undo',
+        onAction: () => void bulkRestoreNotes(ids),
+      })
+    },
+    [settings.haptics, showToast]
   )
 
   const handleDuplicate = useCallback(
@@ -314,12 +494,15 @@ export function App() {
     [notes, handleOpenNote]
   )
 
-  const handleIncrementVaultProgress = useCallback(
-    async (item: VaultItem) => {
-      const next = item.progressTotal
-        ? Math.min(item.progressTotal, item.progressCurrent + 1)
-        : item.progressCurrent + 1
+  const handleStepVaultProgress = useCallback(
+    async (item: VaultItem, delta: number) => {
+      const rawNext = Math.max(0, item.progressCurrent + delta)
+      const next =
+        item.progressTotal !== null && item.progressTotal > 0
+          ? Math.min(item.progressTotal, rawNext)
+          : rawNext
       const autoComplete =
+        delta > 0 &&
         item.progressTotal !== null &&
         item.progressTotal > 0 &&
         next >= item.progressTotal
@@ -345,6 +528,15 @@ export function App() {
       }
     },
     []
+  )
+
+  const editorCommands = useMemo(
+    () => commands.filter((c) => c.enabled && (c.placement === 'editor' || c.placement === 'both')),
+    [commands]
+  )
+  const vaultCommands = useMemo(
+    () => commands.filter((c) => c.enabled && (c.placement === 'vault' || c.placement === 'both')),
+    [commands]
   )
 
   const openTaskCount = useMemo(() => {
@@ -404,6 +596,7 @@ export function App() {
                       viewMode: settings.viewMode === 'list' ? 'grid' : 'list',
                     })
                   }
+                  onChangeSort={(sort) => void updateSettings({ homeSort: sort })}
                   onPinToggle={(n) => {
                     triggerHaptic(7, settings.haptics)
                     void updateNote(n.id, { pinned: !n.pinned })
@@ -426,10 +619,16 @@ export function App() {
                     void updateNote(noteId, { folderId })
                     showToast('Folder updated')
                   }}
+                  onBulkPin={(ids) => void handleBulkPin(ids)}
+                  onBulkMove={(ids, folderId) => void handleBulkMove(ids, folderId)}
+                  onBulkExport={(ids) => void handleBulkExport(ids)}
+                  onBulkDelete={(ids) => void handleBulkDelete(ids)}
+                  onSelectModeChange={setMultiSelectActive}
                   onOpenTasks={() => {
                     setVaultInitialSubTab('todos')
                     handleTabChange('vault')
                   }}
+                  onToast={(m) => showToast(m)}
                 />
               </motion.div>
             )}
@@ -461,10 +660,15 @@ export function App() {
                   }}
                   onDeleteFolder={async (id) => {
                     await deleteFolder(id)
-                    showToast('Folder deleted')
+                    showToast('Folder deleted — notes moved to Uncategorized')
                   }}
                   onCreateNoteInFolder={(folderId) => void handleCreateNote('note', folderId)}
                   onDeleteNote={(n) => void handleSoftDelete(n)}
+                  onBulkPin={(ids) => void handleBulkPin(ids)}
+                  onBulkMove={(ids, folderId) => void handleBulkMove(ids, folderId)}
+                  onBulkExport={(ids) => void handleBulkExport(ids)}
+                  onBulkDelete={(ids) => void handleBulkDelete(ids)}
+                  onSelectModeChange={setMultiSelectActive}
                   onOpenTrash={() => {
                     setShowTrashInSettings(true)
                     setActiveTab('settings')
@@ -487,10 +691,13 @@ export function App() {
                     tasks={tasks}
                     shelves={shelves}
                     vaultItems={vaultItems}
+                    vaultCommands={vaultCommands}
                     settings={settings}
                     initialSubTab={vaultInitialSubTab}
                     openVaultItemId={openVaultItemId}
                     onClearOpenVaultItem={() => setOpenVaultItemId(null)}
+                    onSelectModeChange={setMultiSelectActive}
+                    onRunCommand={(cmd) => void handleRunCommand(cmd)}
                     onAddTask={(title, dueDate) => void createTask(title, dueDate)}
                     onToggleTask={(id) => void toggleTask(id)}
                     onDeleteTask={(id) => {
@@ -501,13 +708,13 @@ export function App() {
                       void handleToggleNoteChecklist(noteId, idx)
                     }
                     onOpenNote={handleOpenNote}
-                    onCreateShelf={async (name) => {
-                      await createShelf(name)
+                    onCreateShelf={async (name, icon) => {
+                      await createShelf(name, icon)
                       showToast(`Created shelf “${name}”`)
                     }}
-                    onUpdateShelf={async (id, name) => {
-                      await updateShelf(id, { name })
-                      showToast('Shelf renamed')
+                    onUpdateShelf={async (id, name, icon) => {
+                      await updateShelf(id, { name, icon })
+                      showToast('Shelf updated')
                     }}
                     onDeleteShelf={async (id) => {
                       await deleteShelf(id)
@@ -517,7 +724,7 @@ export function App() {
                       await upsertVaultItem(item)
                       showToast(`Saved “${item.title}”`)
                     }}
-                    onIncrementProgress={handleIncrementVaultProgress}
+                    onStepProgress={handleStepVaultProgress}
                     onDeleteVaultItem={async (id) => {
                       await deleteVaultItem(id)
                       showToast('Removed from Vault')
@@ -531,7 +738,7 @@ export function App() {
 
             {activeTab === 'settings' && (
               <motion.div
-                key={`view-settings-${showTrashInSettings ? 'trash' : showPluginsInSettings ? 'plugins' : 'main'}`}
+                key={`view-settings-${showTrashInSettings ? 'trash' : showPluginsInSettings ? 'plugins' : showCommandsInSettings ? 'commands' : 'main'}`}
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
@@ -543,26 +750,42 @@ export function App() {
                     folders={folders}
                     tasks={tasks}
                     plugins={plugins}
+                    commands={commands}
+                    commandBridge={commandBridge}
                     pluginSettingSchemas={pluginRuntime.settingSchemas}
                     pluginErrors={pluginRuntime.errors}
                     settings={settings}
                     showTrashInitially={showTrashInSettings}
                     showPluginsInitially={showPluginsInSettings}
-                    onBackFromTrash={() => setShowTrashInSettings(false)}
+                    showCommandsInitially={showCommandsInSettings}
+                    onBackFromTrash={() => {
+                      setShowTrashInSettings(false)
+                      setMultiSelectActive(false)
+                    }}
                     onBackFromPlugins={() => setShowPluginsInSettings(false)}
+                    onBackFromCommands={() => setShowCommandsInSettings(false)}
                     onUpdateSettings={(changes) => void updateSettings(changes)}
                     onRestoreNote={(id) => {
                       void restoreNote(id)
                       showToast('Note restored')
                     }}
+                    onBulkRestoreNotes={(ids) => {
+                      void bulkRestoreNotes(ids)
+                      showToast(`Restored ${ids.length} notes`)
+                    }}
                     onPermanentlyDeleteNote={(id) => {
                       void permanentlyDeleteNote(id)
                       showToast('Deleted permanently')
+                    }}
+                    onBulkPermanentlyDeleteNotes={(ids) => {
+                      void bulkPermanentlyDeleteNotes(ids)
+                      showToast(`Deleted ${ids.length} permanently`)
                     }}
                     onEmptyTrash={() => {
                       void emptyTrash()
                       showToast('Trash emptied')
                     }}
+                    onSelectModeChange={setMultiSelectActive}
                     onToast={(t) => showToast(t)}
                   />
                 </Suspense>
@@ -571,14 +794,17 @@ export function App() {
           </AnimatePresence>
         </main>
 
-        {/* Floating Bottom Dock (hidden inside Editor & Search) */}
-        {!activeNote && !searchOpen && (
+        {/* Floating Bottom Dock (hidden inside Editor, Search, and Multi-Select mode) */}
+        {!activeNote && !searchOpen && !multiSelectActive && (
           <FloatingDock
             activeTab={activeTab}
             onTabChange={handleTabChange}
             onQuickNewNote={() => void handleCreateNote('note')}
             onQuickNewChecklist={() => void handleCreateNote('checklist')}
-            onOpenSearch={() => setSearchOpen(true)}
+            onOpenSearch={() => {
+              window.history.pushState({ tarzOverlay: 'search' }, '')
+              setSearchOpen(true)
+            }}
             showSearchBar={activeTab === 'home' && !scrolledDeep}
             haptics={settings.haptics}
           />
@@ -598,6 +824,8 @@ export function App() {
                 plugins={plugins}
                 pluginExtensions={pluginRuntime.extensions}
                 pluginToolbarButtons={pluginRuntime.toolbarButtons}
+                editorCommands={editorCommands}
+                onRunCommand={(cmd) => void handleRunCommand(cmd)}
                 onBack={(latest) => void handleEditorBack(latest)}
                 onSaveNote={updateNote}
                 onUpdateSettings={(changes) => void updateSettings(changes)}
@@ -622,6 +850,12 @@ export function App() {
           folders={folders}
           onClose={() => setSearchOpen(false)}
           onSelectNote={handleOpenNote}
+        />
+
+        {/* In-App Command Prompt / Form Sheet */}
+        <PromptFormSheet
+          request={promptRequest}
+          onClose={() => setPromptRequest(null)}
         />
 
         {/* Undo / Feedback Toast Pill */}

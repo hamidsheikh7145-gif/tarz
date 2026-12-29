@@ -140,30 +140,52 @@ export const UI_SCALE_META: Record<UiScaleId, { label: string; pct: string; fact
 export interface Shelf {
   id: string
   name: string
+  icon?: string
   order: number
   isBuiltIn?: boolean
   createdAt: number
 }
 
 export type VaultStatus = 'active' | 'completed' | 'planned' | 'on-hold' | 'dropped'
-export type VaultProgressUnit = 'Ch' | 'Ep' | 'Page' | 'Vol'
+export type VaultProgressUnit = 'Ch' | 'Ep' | 'Vol' | 'Page' | 'Min'
 
 export interface VaultItem {
   id: string
   title: string
+  altTitle?: string
   shelfId: string
   status: VaultStatus
-  rating: number | null // 0..10
+  rating: number | null // 0.0..10.0
   progressCurrent: number
   progressTotal: number | null
   progressUnit: VaultProgressUnit
+  season?: number | null
   year: number | null
   creator: string
   tags: string[]
   review: string
   coverMediaId: string | null
   coverUrl: string | null
+  galleryMediaIds?: string[]
+  galleryUrls?: string[]
+  sourceUrl?: string | null
   linkedNoteId: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+export type CommandPlacement = 'editor' | 'vault' | 'both' | 'quick'
+
+export interface CommandRecord {
+  id: string
+  name: string
+  description: string
+  icon: string
+  color: string
+  placement: CommandPlacement
+  code: string
+  enabled: boolean
+  order: number
   createdAt: number
   updatedAt: number
 }
@@ -177,6 +199,8 @@ export interface MediaRecord {
   size: number
   createdAt: number
 }
+
+export type HomeSortId = 'updated' | 'created' | 'alpha'
 
 export interface AppSettings {
   id: 'preferences'
@@ -194,6 +218,13 @@ export interface AppSettings {
   autoArchiveEmpty: boolean
   safeMode?: boolean
   uiScale?: UiScaleId
+  homeSort?: HomeSortId
+  proxyUrl?: string
+  gdriveClientId?: string
+  gdriveAutoBackup?: boolean
+  gdriveKeepLatest5?: boolean
+  gdriveLastBackupAt?: number
+  gdriveLastDataHash?: string
   viewMode: 'list' | 'grid'
   hasSeeded: boolean
 }
@@ -214,6 +245,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoArchiveEmpty: false,
   safeMode: false,
   uiScale: 'default',
+  homeSort: 'updated',
+  proxyUrl: '',
+  gdriveClientId: '',
+  gdriveAutoBackup: false,
+  gdriveKeepLatest5: true,
+  gdriveLastBackupAt: undefined,
+  gdriveLastDataHash: '',
   viewMode: 'list',
   hasSeeded: true,
 }
@@ -227,6 +265,7 @@ class TarzDatabase extends Dexie {
   shelves!: Table<Shelf, string>
   vaultItems!: Table<VaultItem, string>
   media!: Table<MediaRecord, string>
+  commands!: Table<CommandRecord, string>
 
   constructor() {
     super('tarz_notes_db')
@@ -259,6 +298,17 @@ class TarzDatabase extends Dexie {
       shelves: 'id, name, order, createdAt',
       vaultItems: 'id, shelfId, status, rating, year, updatedAt, createdAt, *tags',
       media: 'id, mime, createdAt',
+    })
+    this.version(5).stores({
+      notes: 'id, folderId, pinned, archived, deletedAt, createdAt, updatedAt, *tags',
+      folders: 'id, name, order, createdAt',
+      tasks: 'id, completed, dueDate, order, createdAt',
+      settings: 'id',
+      plugins: 'id, isBuiltIn, enabled, createdAt, updatedAt',
+      shelves: 'id, name, order, createdAt',
+      vaultItems: 'id, shelfId, status, rating, year, updatedAt, createdAt, *tags',
+      media: 'id, mime, createdAt',
+      commands: 'id, placement, enabled, order, createdAt, updatedAt',
     })
   }
 }
@@ -540,26 +590,32 @@ export async function deletePlugin(id: string): Promise<void> {
 // ── Vault Shelves & Items ──────────────────────────────────────────────
 
 export const DEFAULT_SHELVES: Omit<Shelf, 'createdAt'>[] = [
-  { id: 'sh_manga', name: 'Manga', order: 0, isBuiltIn: true },
-  { id: 'sh_movies', name: 'Movies', order: 1, isBuiltIn: true },
-  { id: 'sh_series', name: 'Series', order: 2, isBuiltIn: true },
-  { id: 'sh_books', name: 'Books', order: 3, isBuiltIn: true },
+  { id: 'sh_movies', name: 'Movies', icon: 'Film', order: 0, isBuiltIn: true },
+  { id: 'sh_manga', name: 'Manga', icon: 'BookOpen', order: 1, isBuiltIn: true },
+  { id: 'sh_shows', name: 'Shows', icon: 'Tv', order: 2, isBuiltIn: true },
+  { id: 'sh_anime', name: 'Anime', icon: 'Sparkles', order: 3, isBuiltIn: true },
+  { id: 'sh_books', name: 'Books', icon: 'Bookmark', order: 4, isBuiltIn: true },
 ]
 
 export async function ensureDefaultShelvesSeeded(): Promise<void> {
   await db.open()
-  const count = await db.shelves.count()
-  if (count === 0) {
-    const now = Date.now()
-    await db.shelves.bulkPut(DEFAULT_SHELVES.map((s) => ({ ...s, createdAt: now })))
+  const now = Date.now()
+  for (const s of DEFAULT_SHELVES) {
+    const existing = await db.shelves.get(s.id)
+    if (!existing) {
+      await db.shelves.put({ ...s, createdAt: now })
+    } else if (!existing.icon && s.icon) {
+      await db.shelves.update(s.id, { icon: s.icon })
+    }
   }
 }
 
-export async function createShelf(name: string): Promise<Shelf> {
+export async function createShelf(name: string, icon = 'Layers'): Promise<Shelf> {
   const count = await db.shelves.count()
   const shelf: Shelf = {
     id: createId('sh'),
     name: name.trim(),
+    icon,
     order: count,
     isBuiltIn: false,
     createdAt: Date.now(),
@@ -596,6 +652,67 @@ export async function deleteVaultItem(id: string): Promise<void> {
   await db.vaultItems.delete(id)
 }
 
+export async function bulkUpdateVaultItems(ids: string[], changes: Partial<VaultItem>): Promise<void> {
+  const now = Date.now()
+  await db.transaction('rw', db.vaultItems, async () => {
+    for (const id of ids) {
+      await db.vaultItems.update(id, { ...changes, updatedAt: now })
+    }
+  })
+}
+
+export async function bulkDeleteVaultItems(ids: string[]): Promise<void> {
+  await db.vaultItems.bulkDelete(ids)
+}
+
+// ── Bulk Note Operations ───────────────────────────────────────────────
+
+export async function bulkUpdateNotes(ids: string[], changes: Partial<Note>): Promise<void> {
+  const now = Date.now()
+  await db.transaction('rw', db.notes, async () => {
+    for (const id of ids) {
+      await db.notes.update(id, { ...changes, updatedAt: now })
+    }
+  })
+}
+
+export async function bulkSoftDeleteNotes(ids: string[]): Promise<void> {
+  const now = Date.now()
+  await db.transaction('rw', db.notes, async () => {
+    for (const id of ids) {
+      await db.notes.update(id, { deletedAt: now, pinned: false })
+    }
+  })
+}
+
+export async function bulkRestoreNotes(ids: string[]): Promise<void> {
+  const now = Date.now()
+  await db.transaction('rw', db.notes, async () => {
+    for (const id of ids) {
+      await db.notes.update(id, { deletedAt: null, updatedAt: now })
+    }
+  })
+}
+
+export async function bulkPermanentlyDeleteNotes(ids: string[]): Promise<void> {
+  await db.notes.bulkDelete(ids)
+}
+
+// ── Commands CRUD ──────────────────────────────────────────────────────
+
+export async function upsertCommand(cmd: CommandRecord): Promise<void> {
+  await db.commands.put({ ...cmd, updatedAt: Date.now() })
+  void requestPersistentStorage()
+}
+
+export async function updateCommand(id: string, changes: Partial<CommandRecord>): Promise<void> {
+  await db.commands.update(id, { ...changes, updatedAt: Date.now() })
+}
+
+export async function deleteCommand(id: string): Promise<void> {
+  await db.commands.delete(id)
+}
+
 // ── Media Storage Stats & Cleanup ──────────────────────────────────────
 
 export async function deleteMedia(id: string): Promise<void> {
@@ -607,19 +724,41 @@ export async function getStorageStats(): Promise<{
   mediaBytes: number
   mediaCount: number
 }> {
-  const [notes, folders, tasks, plugins, shelves, vaultItems, mediaList] = await Promise.all([
+  const [notes, folders, tasks, plugins, shelves, vaultItems, commands, mediaList] = await Promise.all([
     db.notes.toArray(),
     db.folders.toArray(),
     db.tasks.toArray(),
     db.plugins.toArray(),
     db.shelves.toArray(),
     db.vaultItems.toArray(),
+    db.commands.toArray(),
     db.media.toArray(),
   ])
-  const dataJson = JSON.stringify({ notes, folders, tasks, plugins, shelves, vaultItems })
+  const dataJson = JSON.stringify({ notes, folders, tasks, plugins, shelves, vaultItems, commands })
   const dataBytes = new TextEncoder().encode(dataJson).length
   const mediaBytes = mediaList.reduce((acc, m) => acc + (m.size || m.blob.size || 0), 0)
   return { dataBytes, mediaBytes, mediaCount: mediaList.length }
+}
+
+export async function computeLocalDataHash(): Promise<string> {
+  const [notes, vaultItems, tasks, commands] = await Promise.all([
+    db.notes.toArray(),
+    db.vaultItems.toArray(),
+    db.tasks.toArray(),
+    db.commands.toArray(),
+  ])
+  const summary = [
+    notes.map((n) => `${n.id}:${n.updatedAt}:${n.deletedAt ?? ''}`).join(','),
+    vaultItems.map((v) => `${v.id}:${v.updatedAt}`).join(','),
+    tasks.map((t) => `${t.id}:${t.updatedAt}`).join(','),
+    commands.map((c) => `${c.id}:${c.updatedAt}`).join(','),
+  ].join('|')
+  let hash = 2166136261
+  for (let i = 0; i < summary.length; i++) {
+    hash ^= summary.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return (hash >>> 0).toString(36)
 }
 
 export async function cleanUnusedMedia(): Promise<{ removed: number; freedBytes: number }> {
@@ -641,6 +780,9 @@ export async function cleanUnusedMedia(): Promise<{ removed: number; freedBytes:
   }
   for (const v of vaultItems) {
     if (v.coverMediaId) referenced.add(v.coverMediaId)
+    if (Array.isArray(v.galleryMediaIds)) {
+      for (const gid of v.galleryMediaIds) referenced.add(gid)
+    }
     let m: RegExpExecArray | null
     re.lastIndex = 0
     while ((m = re.exec(v.review)) !== null) {
