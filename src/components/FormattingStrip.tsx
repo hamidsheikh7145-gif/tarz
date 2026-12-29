@@ -1,0 +1,132 @@
+import { useEffect, useState } from 'react'
+import { motion } from 'framer-motion'
+import {
+  Bold,
+  CheckSquare,
+  Code,
+  Heading2,
+  Highlighter,
+  Italic,
+  List,
+  Redo2,
+  Undo2,
+} from 'lucide-react'
+import { SPRINGS, TAP_SCALE } from '../lib/motion'
+import { triggerHaptic } from '../lib/haptics'
+
+export type FormatAction =
+  | 'heading'
+  | 'bold'
+  | 'italic'
+  | 'highlight'
+  | 'task'
+  | 'bullet'
+  | 'code'
+  | 'undo'
+  | 'redo'
+
+interface FormattingStripProps {
+  onAction: (action: FormatAction) => void
+  canUndo: boolean
+  canRedo: boolean
+  haptics?: boolean
+}
+
+/**
+ * Android keyboard-aware formatting strip.
+ * Tracks window.visualViewport so it stays pinned cleanly above the soft keyboard.
+ */
+export function FormattingStrip({
+  onAction,
+  canUndo,
+  canRedo,
+  haptics = true,
+}: FormattingStripProps) {
+  const [bottomOffset, setBottomOffset] = useState(0)
+
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!vv) return
+    const update = () => {
+      const offset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
+      setBottomOffset(offset > 40 ? offset : 0)
+    }
+    update()
+    vv.addEventListener('resize', update)
+    vv.addEventListener('scroll', update)
+    return () => {
+      vv.removeEventListener('resize', update)
+      vv.removeEventListener('scroll', update)
+    }
+  }, [])
+
+  const items: { id: FormatAction; label: string; icon: React.ReactNode; disabled?: boolean }[] = [
+    { id: 'heading', label: 'Heading', icon: <Heading2 className="h-[17px] w-[17px]" strokeWidth={2} /> },
+    { id: 'bold', label: 'Bold', icon: <Bold className="h-[17px] w-[17px]" strokeWidth={2.2} /> },
+    { id: 'italic', label: 'Italic', icon: <Italic className="h-[17px] w-[17px]" strokeWidth={2} /> },
+    {
+      id: 'highlight',
+      label: 'Highlight',
+      icon: <Highlighter className="h-[17px] w-[17px]" strokeWidth={1.9} />,
+    },
+    {
+      id: 'task',
+      label: 'Task',
+      icon: <CheckSquare className="h-[17px] w-[17px]" strokeWidth={1.9} />,
+    },
+    { id: 'bullet', label: 'Bullet', icon: <List className="h-[17px] w-[17px]" strokeWidth={2} /> },
+    { id: 'code', label: 'Code', icon: <Code className="h-[17px] w-[17px]" strokeWidth={2} /> },
+    {
+      id: 'undo',
+      label: 'Undo',
+      icon: <Undo2 className="h-[17px] w-[17px]" strokeWidth={1.9} />,
+      disabled: !canUndo,
+    },
+    {
+      id: 'redo',
+      label: 'Redo',
+      icon: <Redo2 className="h-[17px] w-[17px]" strokeWidth={1.9} />,
+      disabled: !canRedo,
+    },
+  ]
+
+  return (
+    <div
+      className="fixed left-0 right-0 z-30 flex justify-center px-3 transition-[bottom] duration-150 ease-out"
+      style={{
+        bottom:
+          bottomOffset > 0
+            ? `${bottomOffset + 6}px`
+            : 'calc(10px + env(safe-area-inset-bottom))',
+      }}
+    >
+      <div
+        className="tarz-dock flex h-[48px] w-full max-w-[420px] items-center gap-0.5 overflow-x-auto no-scrollbar rounded-full px-1.5"
+        style={{ border: '1px solid var(--border-hairline)' }}
+      >
+        {items.map((item) => (
+          <motion.button
+            key={item.id}
+            type="button"
+            aria-label={item.label}
+            disabled={item.disabled}
+            whileTap={{ scale: TAP_SCALE.button }}
+            transition={SPRINGS.tap}
+            onMouseDown={(e) => {
+              // Keep textarea focus / selection intact on mobile & desktop
+              e.preventDefault()
+            }}
+            onClick={() => {
+              triggerHaptic(5, haptics)
+              onAction(item.id)
+            }}
+            className="flex h-[40px] min-w-[42px] shrink-0 items-center justify-center rounded-full cursor-pointer disabled:opacity-30"
+            style={{ color: 'var(--ink-primary)' }}
+          >
+            {item.icon}
+          </motion.button>
+        ))}
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,426 @@
+import Dexie, { type Table } from 'dexie'
+import { toDateKey } from '../lib/dates'
+
+export type ThemeId = 'porcelain' | 'warm-paper' | 'soft-dark' | 'pure-ink'
+export type FontId = 'plus-jakarta' | 'newsreader' | 'lora' | 'jetbrains'
+
+export const THEME_META: Record<
+  ThemeId,
+  { label: string; canvas: string; surface: string; ring: string; ink: string; themeColor: string }
+> = {
+  porcelain: {
+    label: 'Porcelain',
+    canvas: '#F2F5F9',
+    surface: '#FFFFFF',
+    ring: '#171B2A',
+    ink: '#171B2A',
+    themeColor: '#F2F5F9',
+  },
+  'warm-paper': {
+    label: 'Warm Paper',
+    canvas: '#F7F2E8',
+    surface: '#FFFCF6',
+    ring: '#D96846',
+    ink: '#2B2520',
+    themeColor: '#F7F2E8',
+  },
+  'soft-dark': {
+    label: 'Soft Dark',
+    canvas: '#12151C',
+    surface: '#1B202B',
+    ring: '#C9F26B',
+    ink: '#F2F4F8',
+    themeColor: '#12151C',
+  },
+  'pure-ink': {
+    label: 'Pure Ink',
+    canvas: '#FAFAFA',
+    surface: '#FFFFFF',
+    ring: '#111111',
+    ink: '#111111',
+    themeColor: '#FAFAFA',
+  },
+}
+
+export const FONT_META: Record<
+  FontId,
+  { label: string; shortLabel: string; cssVar: string; sample: string }
+> = {
+  'plus-jakarta': {
+    label: 'Plus Jakarta Sans',
+    shortLabel: 'Plus Jakarta',
+    cssVar: 'var(--font-ui)',
+    sample: 'Quiet clarity for everyday thoughts.',
+  },
+  newsreader: {
+    label: 'Newsreader',
+    shortLabel: 'Newsreader',
+    cssVar: 'var(--font-newsreader)',
+    sample: 'Editorial warmth for long reflection.',
+  },
+  lora: {
+    label: 'Lora',
+    shortLabel: 'Lora',
+    cssVar: 'var(--font-lora)',
+    sample: 'Timeless prose with gentle curves.',
+  },
+  jetbrains: {
+    label: 'JetBrains Mono',
+    shortLabel: 'JetBrains',
+    cssVar: 'var(--font-mono)',
+    sample: 'Structured notes & crisp code.',
+  },
+}
+
+export const FOLDER_COLORS = [
+  { id: 'slate', label: 'Slate', hex: '#5D6B82' },
+  { id: 'sage', label: 'Sage', hex: '#5C8A6D' },
+  { id: 'coral', label: 'Coral', hex: '#E56B52' },
+  { id: 'amber', label: 'Amber', hex: '#C98A3A' },
+  { id: 'sky', label: 'Sky', hex: '#5587B5' },
+  { id: 'sand', label: 'Sand', hex: '#9A8772' },
+] as const
+
+export interface Folder {
+  id: string
+  name: string
+  color: string
+  createdAt: number
+  order: number
+}
+
+export interface Note {
+  id: string
+  title: string
+  body: string
+  folderId: string | null
+  tags: string[]
+  pinned: boolean
+  archived: boolean
+  deletedAt: number | null
+  locked: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface TaskItem {
+  id: string
+  title: string
+  completed: boolean
+  dueDate: string | null
+  createdAt: number
+  updatedAt: number
+  completedAt: number | null
+  order: number
+}
+
+export interface AppSettings {
+  id: 'preferences'
+  theme: ThemeId
+  fontFamily: FontId
+  fontSize: number
+  lineHeight: number
+  fontWeight: 400 | 500
+  textAlign: 'left' | 'justify'
+  ligatures: boolean
+  autoPairMarkdown: boolean
+  showReadingStats: boolean
+  haptics: boolean
+  compactCards: boolean
+  autoArchiveEmpty: boolean
+  viewMode: 'list' | 'grid'
+  hasSeeded: boolean
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  id: 'preferences',
+  theme: 'porcelain',
+  fontFamily: 'plus-jakarta',
+  fontSize: 16,
+  lineHeight: 1.65,
+  fontWeight: 400,
+  textAlign: 'left',
+  ligatures: true,
+  autoPairMarkdown: true,
+  showReadingStats: true,
+  haptics: true,
+  compactCards: false,
+  autoArchiveEmpty: false,
+  viewMode: 'list',
+  hasSeeded: true,
+}
+
+class TarzDatabase extends Dexie {
+  notes!: Table<Note, string>
+  folders!: Table<Folder, string>
+  tasks!: Table<TaskItem, string>
+  settings!: Table<AppSettings, string>
+
+  constructor() {
+    super('tarz_notes_db')
+    this.version(1).stores({
+      notes: 'id, folderId, pinned, archived, deletedAt, createdAt, updatedAt, *tags',
+      folders: 'id, name, order, createdAt',
+      tasks: 'id, completed, dueDate, order, createdAt',
+      settings: 'id',
+    })
+  }
+}
+
+export const db = new TarzDatabase()
+
+export function createId(prefix = 'n'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().slice(0, 12)}`
+  }
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+let storagePersistRequested = false
+
+export async function requestPersistentStorage(): Promise<void> {
+  if (storagePersistRequested) return
+  storagePersistRequested = true
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      await navigator.storage.persist()
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+let initPromise: Promise<void> | null = null
+
+export async function ensureDatabaseSeeded(): Promise<void> {
+  if (initPromise) return initPromise
+  initPromise = (async () => {
+    await db.open()
+    const existingSettings = await db.settings.get('preferences')
+    if (existingSettings?.hasSeeded) {
+      return
+    }
+
+    const now = Date.now()
+    const folderPersonalId = 'f_personal'
+    const folderIdeasId = 'f_ideas'
+
+    const starterFolders: Folder[] = [
+      { id: folderPersonalId, name: 'Personal', color: '#5C8A6D', createdAt: now - 3600_000, order: 0 },
+      { id: folderIdeasId, name: 'Ideas', color: '#5587B5', createdAt: now - 3500_000, order: 1 },
+    ]
+
+    const starterNotes: Note[] = [
+      {
+        id: 'n_welcome_tarz',
+        title: 'Welcome to Tarz',
+        body: `Tarz is a quiet, offline-first home for notes and daily tasks. Everything lives privately on your device with instant IndexedDB persistence.
+
+## Quick Writing Shortcuts
+- Type \`- [ ] \` at the start of a line to create an interactive task
+- Wrap words in \`==double equals==\` for soft ==highlights==
+- Use \`**bold**\`, \`*italic*\`, \`> quotes\`, and \`# headings\`
+- Tap the **Aa** pill above to switch themes, fonts, text size, and spacing
+
+> Tip: Switch between **Edit** and **Preview** at any time — checklist items stay clickable inside Preview and sync straight to your Tasks view.
+
+## Safe Backups
+Open **Settings** anytime to export every note as clean \`.md\` files inside a single \`.zip\` archive, or create a lossless JSON backup.`,
+        folderId: folderIdeasId,
+        tags: ['guide', 'markdown'],
+        pinned: true,
+        archived: false,
+        deletedAt: null,
+        locked: false,
+        createdAt: now - 1800_000,
+        updatedAt: now - 120_000,
+      },
+      {
+        id: 'n_quick_checklist',
+        title: 'Quick Checklist',
+        body: `A light starting list to try out interactive checkboxes:
+
+- [ ] Tap Aa to explore Porcelain, Warm Paper, Soft Dark, and Pure Ink
+- [ ] Pin or archive a note from the card menu
+- [x] Everything saves automatically as you type`,
+        folderId: folderPersonalId,
+        tags: ['checklist'],
+        pinned: false,
+        archived: false,
+        deletedAt: null,
+        locked: false,
+        createdAt: now - 900_000,
+        updatedAt: now - 60_000,
+      },
+    ]
+
+    const todayKey = toDateKey(now)
+    const starterTasks: TaskItem[] = [
+      {
+        id: 't_starter_1',
+        title: 'Try creating a note with the lime + button',
+        completed: false,
+        dueDate: todayKey,
+        createdAt: now - 600_000,
+        updatedAt: now - 600_000,
+        completedAt: null,
+        order: 0,
+      },
+      {
+        id: 't_starter_2',
+        title: 'Export a backup archive from Settings',
+        completed: false,
+        dueDate: todayKey,
+        createdAt: now - 500_000,
+        updatedAt: now - 500_000,
+        completedAt: null,
+        order: 1,
+      },
+    ]
+
+    await db.transaction('rw', db.folders, db.notes, db.tasks, db.settings, async () => {
+      const folderCount = await db.folders.count()
+      const noteCount = await db.notes.count()
+      if (folderCount === 0) await db.folders.bulkPut(starterFolders)
+      if (noteCount === 0) await db.notes.bulkPut(starterNotes)
+      const taskCount = await db.tasks.count()
+      if (taskCount === 0) await db.tasks.bulkPut(starterTasks)
+      await db.settings.put({ ...DEFAULT_SETTINGS, ...(existingSettings || {}), hasSeeded: true })
+    })
+  })()
+  return initPromise
+}
+
+// ── CRUD Helpers ──────────────────────────────────────────────────────────
+
+export async function createNote(partial: Partial<Note> = {}): Promise<Note> {
+  const now = Date.now()
+  const note: Note = {
+    id: partial.id ?? createId('n'),
+    title: partial.title ?? '',
+    body: partial.body ?? '',
+    folderId: partial.folderId ?? null,
+    tags: partial.tags ?? [],
+    pinned: partial.pinned ?? false,
+    archived: partial.archived ?? false,
+    deletedAt: null,
+    locked: partial.locked ?? false,
+    createdAt: partial.createdAt ?? now,
+    updatedAt: partial.updatedAt ?? now,
+  }
+  await db.notes.put(note)
+  void requestPersistentStorage()
+  return note
+}
+
+export async function updateNote(id: string, changes: Partial<Note>): Promise<void> {
+  await db.notes.update(id, {
+    ...changes,
+    updatedAt: changes.updatedAt ?? Date.now(),
+  })
+  void requestPersistentStorage()
+}
+
+export async function softDeleteNote(id: string): Promise<void> {
+  await db.notes.update(id, { deletedAt: Date.now(), pinned: false })
+}
+
+export async function restoreNote(id: string): Promise<void> {
+  await db.notes.update(id, { deletedAt: null, updatedAt: Date.now() })
+}
+
+export async function permanentlyDeleteNote(id: string): Promise<void> {
+  await db.notes.delete(id)
+}
+
+export async function emptyTrash(): Promise<void> {
+  const trashed = await db.notes.filter((n) => n.deletedAt !== null).primaryKeys()
+  if (trashed.length > 0) {
+    await db.notes.bulkDelete(trashed)
+  }
+}
+
+export async function duplicateNote(id: string): Promise<Note | null> {
+  const orig = await db.notes.get(id)
+  if (!orig) return null
+  const now = Date.now()
+  const copy: Note = {
+    ...orig,
+    id: createId('n'),
+    title: orig.title ? `${orig.title} (Copy)` : 'Untitled Copy',
+    pinned: false,
+    deletedAt: null,
+    locked: false,
+    createdAt: now,
+    updatedAt: now,
+  }
+  await db.notes.put(copy)
+  return copy
+}
+
+export async function createFolder(name: string, color: string): Promise<Folder> {
+  const count = await db.folders.count()
+  const folder: Folder = {
+    id: createId('f'),
+    name: name.trim(),
+    color,
+    createdAt: Date.now(),
+    order: count,
+  }
+  await db.folders.put(folder)
+  void requestPersistentStorage()
+  return folder
+}
+
+export async function updateFolder(id: string, changes: Partial<Folder>): Promise<void> {
+  await db.folders.update(id, changes)
+}
+
+export async function deleteFolder(id: string): Promise<void> {
+  await db.transaction('rw', db.folders, db.notes, async () => {
+    await db.notes.where('folderId').equals(id).modify({ folderId: null })
+    await db.folders.delete(id)
+  })
+}
+
+export async function createTask(title: string, dueDate: string | null = null): Promise<TaskItem> {
+  const now = Date.now()
+  const count = await db.tasks.count()
+  const task: TaskItem = {
+    id: createId('t'),
+    title: title.trim(),
+    completed: false,
+    dueDate,
+    createdAt: now,
+    updatedAt: now,
+    completedAt: null,
+    order: count,
+  }
+  await db.tasks.put(task)
+  void requestPersistentStorage()
+  return task
+}
+
+export async function toggleTask(id: string, completed?: boolean): Promise<void> {
+  const existing = await db.tasks.get(id)
+  if (!existing) return
+  const next = completed ?? !existing.completed
+  await db.tasks.update(id, {
+    completed: next,
+    completedAt: next ? Date.now() : null,
+    updatedAt: Date.now(),
+  })
+}
+
+export async function updateTaskTitle(id: string, title: string): Promise<void> {
+  await db.tasks.update(id, { title: title.trim(), updatedAt: Date.now() })
+}
+
+export async function deleteTask(id: string): Promise<void> {
+  await db.tasks.delete(id)
+}
+
+export async function updateSettings(changes: Partial<AppSettings>): Promise<void> {
+  const current = (await db.settings.get('preferences')) ?? DEFAULT_SETTINGS
+  await db.settings.put({ ...current, ...changes, id: 'preferences' })
+}

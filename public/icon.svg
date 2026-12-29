@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="limeGlow" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#E8FB9F" />
+      <stop offset="100%" stop-color="#C9F26B" />
+    </radialGradient>
+    <filter id="cardShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#171B2A" flood-opacity="0.12"/>
+    </filter>
+  </defs>
+  <!-- Porcelain rounded canvas -->
+  <rect width="512" height="512" rx="116" fill="#F2F5F9"/>
+  <!-- Inner elevated paper card -->
+  <rect x="96" y="88" width="320" height="336" rx="56" fill="#FFFFFF" filter="url(#cardShadow)"/>
+  <rect x="96" y="88" width="320" height="336" rx="56" fill="none" stroke="#171B2A" stroke-opacity="0.06" stroke-width="3"/>
+  <!-- Minimalist typographic note lines -->
+  <rect x="148" y="156" width="144" height="22" rx="11" fill="#171B2A"/>
+  <rect x="148" y="206" width="216" height="14" rx="7" fill="#667085" fill-opacity="0.45"/>
+  <rect x="148" y="242" width="188" height="14" rx="7" fill="#667085" fill-opacity="0.32"/>
+  <rect x="148" y="278" width="140" height="14" rx="7" fill="#667085" fill-opacity="0.22"/>
+  <!-- Warm coral status dot (top right of card) -->
+  <circle cx="352" cy="167" r="14" fill="#F06449"/>
+  <!-- Tactile soft lime quick-add badge -->
+  <circle cx="356" cy="356" r="68" fill="url(#limeGlow)"/>
+  <path d="M356 326v60M326 356h60" stroke="#171B2A" stroke-width="14" stroke-linecap="round"/>
+</svg>
