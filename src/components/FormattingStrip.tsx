@@ -3,14 +3,19 @@ import { motion } from 'framer-motion'
 import {
   Bold,
   CheckSquare,
+  Clock,
   Code,
   Heading2,
   Highlighter,
   Italic,
+  LayoutTemplate,
   List,
+  Puzzle,
   Redo2,
+  Sparkles,
   Undo2,
 } from 'lucide-react'
+import type { RegisteredToolbarButton } from '../plugins/types'
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 
@@ -29,7 +34,22 @@ interface FormattingStripProps {
   onAction: (action: FormatAction) => void
   canUndo: boolean
   canRedo: boolean
+  pluginButtons?: RegisteredToolbarButton[]
+  onPluginButtonPress?: (btn: RegisteredToolbarButton) => void
   haptics?: boolean
+}
+
+function renderPluginIcon(name: string) {
+  switch (name) {
+    case 'template':
+      return <LayoutTemplate className="h-[17px] w-[17px]" strokeWidth={1.9} />
+    case 'clock':
+      return <Clock className="h-[17px] w-[17px]" strokeWidth={1.9} />
+    case 'sparkles':
+      return <Sparkles className="h-[17px] w-[17px]" strokeWidth={1.9} />
+    default:
+      return <Puzzle className="h-[17px] w-[17px]" strokeWidth={1.9} />
+  }
 }
 
 /**
@@ -40,6 +60,8 @@ export function FormattingStrip({
   onAction,
   canUndo,
   canRedo,
+  pluginButtons = [],
+  onPluginButtonPress,
   haptics = true,
 }: FormattingStripProps) {
   const [bottomOffset, setBottomOffset] = useState(0)
@@ -113,19 +135,52 @@ export function FormattingStrip({
             whileTap={{ scale: TAP_SCALE.button }}
             transition={SPRINGS.tap}
             onMouseDown={(e) => {
-              // Keep textarea focus / selection intact on mobile & desktop
+              // Keep CM6 selection / focus intact
               e.preventDefault()
             }}
             onClick={() => {
               triggerHaptic(5, haptics)
               onAction(item.id)
             }}
-            className="flex h-[40px] min-w-[42px] shrink-0 items-center justify-center rounded-full cursor-pointer disabled:opacity-30"
+            className="flex h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-full cursor-pointer disabled:opacity-30"
             style={{ color: 'var(--ink-primary)' }}
           >
             {item.icon}
           </motion.button>
         ))}
+
+        {pluginButtons.length > 0 && (
+          <>
+            <span
+              className="mx-0.5 h-5 w-px shrink-0"
+              style={{ backgroundColor: 'var(--border-strong)' }}
+            />
+            {pluginButtons.map((btn) => (
+              <motion.button
+                key={btn.fullId}
+                type="button"
+                aria-label={btn.label}
+                title={btn.label}
+                whileTap={{ scale: TAP_SCALE.button }}
+                transition={SPRINGS.tap}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                }}
+                onClick={() => {
+                  triggerHaptic(6, haptics)
+                  onPluginButtonPress?.(btn)
+                }}
+                className="flex h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-full cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--bg-recessed)',
+                  color: 'var(--accent-coral)',
+                }}
+              >
+                {renderPluginIcon(btn.icon)}
+              </motion.button>
+            ))}
+          </>
+        )}
       </div>
     </div>
   )

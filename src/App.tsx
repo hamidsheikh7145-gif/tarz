@@ -28,6 +28,7 @@ import { extractChecklistItems, toggleMarkdownCheckboxLine } from './lib/markdow
 import { formatShortDateLabel } from './lib/dates'
 import { SPRINGS } from './lib/motion'
 import { triggerHaptic } from './lib/haptics'
+import { ensureBuiltInPluginsSeeded, pluginManager } from './plugins/manager'
 import { FloatingDock, type DockTab } from './components/FloatingDock'
 import { SearchOverlay } from './components/SearchOverlay'
 import { Toast, type ToastMessage } from './components/Toast'
@@ -47,17 +48,30 @@ export function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const toastTimerRef = useRef<number | null>(null)
 
-  // Seed IndexedDB once on first launch
+  // Seed IndexedDB & built-in plugins safely without overwriting existing user data
   useEffect(() => {
-    void ensureDatabaseSeeded().then(() => setReady(true))
+    void ensureDatabaseSeeded()
+      .then(() => ensureBuiltInPluginsSeeded())
+      .then(() => setReady(true))
   }, [])
 
   // Reactive IndexedDB queries
   const notes = useLiveQuery(() => db.notes.toArray(), [], []) ?? []
   const folders = useLiveQuery(() => db.folders.orderBy('order').toArray(), [], []) ?? []
   const tasks = useLiveQuery(() => db.tasks.toArray(), [], []) ?? []
+  const rawPlugins = useLiveQuery(() => db.plugins.toArray(), [], []) ?? []
+  const plugins = useMemo(
+    () => [...rawPlugins].sort((a, b) => a.createdAt - b.createdAt),
+    [rawPlugins]
+  )
   const settingsRecord = useLiveQuery(() => db.settings.get('preferences'), [], undefined)
   const settings: AppSettings = settingsRecord ?? DEFAULT_SETTINGS
+
+  // Re-evaluate plugin runtime cleanly inside useEffect (avoids DOM side effects during render)
+  const [pluginRuntime, setPluginRuntime] = useState(() => pluginManager.getSnapshot())
+  useEffect(() => {
+    setPluginRuntime(pluginManager.reload(plugins, Boolean(settings.safeMode)))
+  }, [plugins, settings.safeMode])
 
   // Sync theme to <html data-theme> and <meta name="theme-color">
   useEffect(() => {
@@ -375,6 +389,9 @@ export function App() {
                   notes={notes}
                   folders={folders}
                   tasks={tasks}
+                  plugins={plugins}
+                  pluginSettingSchemas={pluginRuntime.settingSchemas}
+                  pluginErrors={pluginRuntime.errors}
                   settings={settings}
                   showTrashInitially={showTrashInSettings}
                   onBackFromTrash={() => setShowTrashInSettings(false)}
@@ -419,6 +436,9 @@ export function App() {
               note={activeNote}
               folders={folders}
               settings={settings}
+              plugins={plugins}
+              pluginExtensions={pluginRuntime.extensions}
+              pluginToolbarButtons={pluginRuntime.toolbarButtons}
               onBack={(latest) => void handleEditorBack(latest)}
               onSaveNote={updateNote}
               onUpdateSettings={(changes) => void updateSettings(changes)}

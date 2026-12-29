@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
+import type { Extension } from '@codemirror/state'
 import {
   ChevronLeft,
+  Clock,
+  FileText,
   FolderClosed,
   Hash,
   Lock,
   Pin,
   Plus,
+  Sparkles,
   Unlock,
   X,
 } from 'lucide-react'
@@ -15,13 +19,20 @@ import {
   type AppSettings,
   type Folder,
   type Note,
+  type PluginRecord,
 } from '../db/database'
+import { BUILTIN_PLUGIN_IDS, TEMPLATE_EVENT_NAME } from '../plugins/builtIn'
+import { pluginManager } from '../plugins/manager'
+import type { RegisteredToolbarButton } from '../plugins/types'
 import { getReadingStats } from '../lib/dates'
-import { toggleMarkdownCheckboxLine } from '../lib/markdown'
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 import { exportSingleNoteMarkdown } from '../lib/backup'
-import { MarkdownRenderer } from '../components/MarkdownRenderer'
+import {
+  TarzCodeEditor,
+  type EditorMode,
+  type TarzCodeEditorHandle,
+} from '../components/TarzCodeEditor'
 import { FormattingStrip, type FormatAction } from '../components/FormattingStrip'
 import { ReaderSettingsSheet } from '../components/ReaderSettingsSheet'
 import { SpringSheet } from '../components/SpringSheet'
@@ -30,66 +41,81 @@ interface EditorViewProps {
   note: Note
   folders: Folder[]
   settings: AppSettings
+  plugins: PluginRecord[]
+  pluginExtensions: Extension[]
+  pluginToolbarButtons: RegisteredToolbarButton[]
   onBack: (latestNote: { title: string; body: string }) => void
   onSaveNote: (id: string, changes: Partial<Note>) => Promise<void>
   onUpdateSettings: (changes: Partial<AppSettings>) => void
   onDuplicate: (id: string) => void
   onToast: (text: string) => void
-  initialMode?: 'edit' | 'preview'
-}
-
-const PAIRS: Record<string, string> = {
-  '(': ')',
-  '[': ']',
-  '{': '}',
-  '"': '"',
-  '*': '*',
-  '`': '`',
-  '=': '=',
+  initialMode?: EditorMode
 }
 
 export function EditorView({
   note,
   folders,
   settings,
+  plugins,
+  pluginExtensions,
+  pluginToolbarButtons,
   onBack,
   onSaveNote,
   onUpdateSettings,
   onDuplicate,
   onToast,
-  initialMode = 'edit',
+  initialMode = 'live',
 }: EditorViewProps) {
   const [title, setTitle] = useState(note.title)
   const [body, setBody] = useState(note.body)
-  const [mode, setMode] = useState<'edit' | 'preview'>(note.locked ? 'preview' : initialMode)
+  const [mode, setMode] = useState<EditorMode>(note.locked ? 'read' : initialMode)
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved')
+  const [canUndo, setCanUndo] = useState(false)
+  const [canRedo, setCanRedo] = useState(false)
   const [aaOpen, setAaOpen] = useState(false)
   const [folderPickerOpen, setFolderPickerOpen] = useState(false)
+  const [templatesOpen, setTemplatesOpen] = useState(false)
   const [tagInputOpen, setTagInputOpen] = useState(false)
   const [newTag, setNewTag] = useState('')
   const [scrolled, setScrolled] = useState(false)
 
-  // Simple Undo/Redo history for body edits
-  const [history, setHistory] = useState<string[]>([note.body])
-  const [historyIdx, setHistoryIdx] = useState(0)
-
   const titleRef = useRef<HTMLTextAreaElement>(null)
-  const bodyRef = useRef<HTMLTextAreaElement>(null)
+  const editorRef = useRef<TarzCodeEditorHandle>(null)
   const saveTimerRef = useRef<number | null>(null)
   const dirtyRef = useRef(false)
   const latestRef = useRef({ title: note.title, body: note.body })
 
   latestRef.current = { title, body }
 
+  // Sync plugin bridge to active CM6 editor instance
+  useEffect(() => {
+    pluginManager.setBridge({
+      getActiveNote: () => ({
+        ...note,
+        title: latestRef.current.title,
+        body: latestRef.current.body,
+      }),
+      insertText: (text) => editorRef.current?.insertText(text),
+      wrapSelection: (before, after) => editorRef.current?.wrapSelection(before, after),
+      showToast: onToast,
+    })
+  }, [note, onToast])
+
+  // Listen for Quick Templates toolbar trigger
+  useEffect(() => {
+    const onOpenTemplates = () => setTemplatesOpen(true)
+    window.addEventListener(TEMPLATE_EVENT_NAME, onOpenTemplates)
+    return () => window.removeEventListener(TEMPLATE_EVENT_NAME, onOpenTemplates)
+  }, [])
+
   // Sync when switching to another note ID
   useEffect(() => {
     setTitle(note.title)
     setBody(note.body)
-    setHistory([note.body])
-    setHistoryIdx(0)
-    setMode(note.locked ? 'preview' : initialMode)
+    setMode(note.locked ? 'read' : initialMode)
     dirtyRef.current = false
     setSaveState('saved')
+    pluginManager.emitEvent('note:open', note)
   }, [note.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-resize title textarea
@@ -99,15 +125,6 @@ export function EditorView({
     el.style.height = 'auto'
     el.style.height = `${el.scrollHeight}px`
   }, [title])
-
-  // Auto-resize body textarea for seamless scroll
-  useEffect(() => {
-    if (mode !== 'edit') return
-    const el = bodyRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.max(320, el.scrollHeight)}px`
-  }, [body, mode, settings.fontSize, settings.lineHeight, settings.fontFamily])
 
   const flushSave = useCallback(async () => {
     if (saveTimerRef.current !== null) {
@@ -120,8 +137,13 @@ export function EditorView({
       title: latestRef.current.title,
       body: latestRef.current.body,
     })
+    pluginManager.emitEvent('note:save', {
+      ...note,
+      title: latestRef.current.title,
+      body: latestRef.current.body,
+    })
     setSaveState('saved')
-  }, [note.id, onSaveNote])
+  }, [note, onSaveNote])
 
   const scheduleSave = useCallback(
     (nextTitle: string, nextBody: string) => {
@@ -152,170 +174,46 @@ export function EditorView({
     }
   }, [flushSave])
 
-  const pushHistory = (nextBody: string) => {
-    setHistory((prev) => {
-      const sliced = prev.slice(0, historyIdx + 1)
-      if (sliced[sliced.length - 1] === nextBody) return sliced
-      const updated = [...sliced, nextBody].slice(-40)
-      setHistoryIdx(updated.length - 1)
-      return updated
-    })
-  }
-
-  const handleBodyChange = (next: string) => {
-    setBody(next)
-    pushHistory(next)
-    scheduleSave(title, next)
-  }
+  const handleBodyChange = useCallback(
+    (next: string) => {
+      setBody(next)
+      scheduleSave(latestRef.current.title, next)
+    },
+    [scheduleSave]
+  )
 
   const handleTitleChange = (next: string) => {
     const clean = next.replace(/\r?\n/g, ' ')
     setTitle(clean)
-    scheduleSave(clean, body)
+    scheduleSave(clean, latestRef.current.body)
   }
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    const el = e.currentTarget
-    const start = el.selectionStart
-    const end = el.selectionEnd
-
-    // Auto-continue bullet & checklist on Enter
-    if (e.key === 'Enter' && start === end) {
-      const lineStart = body.lastIndexOf('\n', start - 1) + 1
-      const currentLine = body.slice(lineStart, start)
-      const taskMatch = currentLine.match(/^(\s*[-*]\s+\[[ xX]\]\s+)(.*)$/)
-      const bulletMatch = currentLine.match(/^(\s*[-*]\s+)(.*)$/)
-
-      if (taskMatch) {
-        e.preventDefault()
-        if (!taskMatch[2].trim()) {
-          // Empty checklist line exits list
-          const next = body.slice(0, lineStart) + body.slice(start)
-          handleBodyChange(next)
-          requestAnimationFrame(() => el.setSelectionRange(lineStart, lineStart))
-        } else {
-          const insert = '\n- [ ] '
-          const next = body.slice(0, start) + insert + body.slice(end)
-          handleBodyChange(next)
-          requestAnimationFrame(() => el.setSelectionRange(start + insert.length, start + insert.length))
-        }
-        return
-      }
-
-      if (bulletMatch) {
-        e.preventDefault()
-        if (!bulletMatch[2].trim()) {
-          const next = body.slice(0, lineStart) + body.slice(start)
-          handleBodyChange(next)
-          requestAnimationFrame(() => el.setSelectionRange(lineStart, lineStart))
-        } else {
-          const insert = `\n${bulletMatch[1]}`
-          const next = body.slice(0, start) + insert + body.slice(end)
-          handleBodyChange(next)
-          requestAnimationFrame(() => el.setSelectionRange(start + insert.length, start + insert.length))
-        }
-        return
-      }
-    }
-
-    // Obsidian-style auto-pairing
-    if (settings.autoPairMarkdown && PAIRS[e.key] && !e.metaKey && !e.ctrlKey) {
-      const closeChar = PAIRS[e.key]
-      if (start !== end) {
-        // Wrap selection
-        e.preventDefault()
-        const selected = body.slice(start, end)
-        const next = body.slice(0, start) + e.key + selected + closeChar + body.slice(end)
-        handleBodyChange(next)
-        requestAnimationFrame(() => el.setSelectionRange(start + 1, end + 1))
-      } else if (e.key !== '=') {
-        e.preventDefault()
-        const next = body.slice(0, start) + e.key + closeChar + body.slice(end)
-        handleBodyChange(next)
-        requestAnimationFrame(() => el.setSelectionRange(start + 1, start + 1))
-      }
-    }
+  const handleFormatAction = (action: FormatAction) => {
+    editorRef.current?.applyFormat(action)
   }
 
-  const applyFormat = (action: FormatAction) => {
-    if (action === 'undo') {
-      if (historyIdx > 0) {
-        const nextIdx = historyIdx - 1
-        setHistoryIdx(nextIdx)
-        setBody(history[nextIdx])
-        scheduleSave(title, history[nextIdx])
-      }
-      return
-    }
-    if (action === 'redo') {
-      if (historyIdx < history.length - 1) {
-        const nextIdx = historyIdx + 1
-        setHistoryIdx(nextIdx)
-        setBody(history[nextIdx])
-        scheduleSave(title, history[nextIdx])
-      }
-      return
-    }
-
-    const el = bodyRef.current
-    const start = el?.selectionStart ?? body.length
-    const end = el?.selectionEnd ?? body.length
-    const selected = body.slice(start, end)
-
-    const wrap = (prefix: string, suffix = prefix) => {
-      const content = selected || ''
-      const next = body.slice(0, start) + prefix + content + suffix + body.slice(end)
-      handleBodyChange(next)
-      requestAnimationFrame(() => {
-        el?.focus()
-        const cursor = start + prefix.length + content.length
-        el?.setSelectionRange(
-          selected ? start + prefix.length : cursor,
-          selected ? cursor : cursor
-        )
+  const handlePluginButtonPress = (btn: RegisteredToolbarButton) => {
+    try {
+      void btn.onPress({
+        pluginId: btn.pluginId,
+        registerCommand: () => () => {},
+        registerToolbarButton: () => () => {},
+        registerEditorExtension: () => () => {},
+        onEvent: () => () => {},
+        getActiveNote: () => ({ ...note, title: latestRef.current.title, body: latestRef.current.body }),
+        insertText: (text) => editorRef.current?.insertText(text),
+        wrapSelection: (b, a) => editorRef.current?.wrapSelection(b, a),
+        showToast: onToast,
+        defineSettings: () => {},
+        getSetting: (key, fb) => {
+          const rec = plugins.find((p) => p.id === btn.pluginId)
+          return (rec?.settings?.[key] ?? fb) as never
+        },
+        setSetting: async () => {},
+        addStyles: () => () => {},
       })
-    }
-
-    const prefixLine = (prefix: string) => {
-      const lineStart = body.lastIndexOf('\n', Math.max(0, start - 1)) + 1
-      const next = body.slice(0, lineStart) + prefix + body.slice(lineStart)
-      handleBodyChange(next)
-      requestAnimationFrame(() => {
-        el?.focus()
-        const cursor = start + prefix.length
-        el?.setSelectionRange(cursor, cursor)
-      })
-    }
-
-    switch (action) {
-      case 'heading':
-        prefixLine('## ')
-        break
-      case 'bold':
-        wrap('**')
-        break
-      case 'italic':
-        wrap('*')
-        break
-      case 'highlight':
-        wrap('==')
-        break
-      case 'code':
-        wrap('`')
-        break
-      case 'task':
-        prefixLine('- [ ] ')
-        break
-      case 'bullet':
-        prefixLine('- ')
-        break
-    }
-  }
-
-  const handleToggleCheckboxInPreview = (lineIndex: number) => {
-    const updated = toggleMarkdownCheckboxLine(body, lineIndex)
-    if (updated !== body) {
-      handleBodyChange(updated)
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Plugin action failed')
     }
   }
 
@@ -342,21 +240,49 @@ export function EditorView({
   )
   const stats = useMemo(() => getReadingStats(body), [body])
 
-  const editorFontStyle: React.CSSProperties = {
-    fontFamily: FONT_META[settings.fontFamily].cssVar,
-    fontSize: `${settings.fontSize}px`,
-    lineHeight: settings.lineHeight,
-    fontWeight: settings.fontWeight,
-    textAlign: settings.textAlign,
-    fontVariantLigatures: settings.ligatures ? 'common-ligatures' : 'none',
-    color: 'var(--ink-primary)',
-  }
+  // Built-in plugin runtime states
+  const writingStatsPlugin = plugins.find((p) => p.id === BUILTIN_PLUGIN_IDS.WRITING_STATS)
+  const showWritingStatsPill = Boolean(writingStatsPlugin?.enabled)
+  const dailyWordGoal = Math.max(50, Number(writingStatsPlugin?.settings?.dailyWordGoal ?? 500))
+  const showCharsInPill = writingStatsPlugin?.settings?.showCharacters !== false
+  const goalPct = Math.min(100, Math.round((stats.words / dailyWordGoal) * 100))
+
+  const quickTemplatesPlugin = plugins.find((p) => p.id === BUILTIN_PLUGIN_IDS.QUICK_TEMPLATES)
+  const customSnippet = String(
+    quickTemplatesPlugin?.settings?.customSnippet ?? '## Key Takeaway\n- \n\n## Next Step\n- [ ] '
+  )
+
+  // CSS custom properties feeding CM6 live typography theme
+  const editorCssVars = {
+    '--editor-font-family': FONT_META[settings.fontFamily].cssVar,
+    '--editor-font-size': `${settings.fontSize}px`,
+    '--editor-line-height': String(settings.lineHeight),
+    '--editor-font-weight': String(settings.fontWeight),
+    '--editor-text-align': settings.textAlign,
+    '--editor-ligatures': settings.ligatures ? 'common-ligatures' : 'none',
+  } as React.CSSProperties
 
   const handleBack = async () => {
     triggerHaptic(5, settings.haptics)
     await flushSave()
     onBack(latestRef.current)
   }
+
+  const insertTemplate = (text: string, label: string) => {
+    editorRef.current?.insertText(text)
+    setTemplatesOpen(false)
+    triggerHaptic(7, settings.haptics)
+    onToast(`Inserted ${label}`)
+  }
+
+  const nowStamp = () =>
+    new Date().toLocaleString([], {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
 
   return (
     <motion.div
@@ -392,7 +318,6 @@ export function EditorView({
               Back
             </motion.button>
 
-            {/* Saved status micro dot */}
             <span
               className="inline-flex items-center gap-1.5 text-[11px] font-medium"
               style={{ color: 'var(--ink-tertiary)' }}
@@ -401,7 +326,8 @@ export function EditorView({
               <motion.span
                 className="h-[6px] w-[6px] rounded-full"
                 animate={{
-                  backgroundColor: saveState === 'saving' ? 'var(--accent-coral)' : 'var(--success)',
+                  backgroundColor:
+                    saveState === 'saving' ? 'var(--accent-coral)' : 'var(--success)',
                   scale: saveState === 'saving' ? [1, 1.35, 1] : 1,
                 }}
                 transition={{ duration: 0.4 }}
@@ -426,7 +352,11 @@ export function EditorView({
                 backgroundColor: note.pinned ? 'var(--accent-coral-soft)' : 'transparent',
               }}
             >
-              <Pin className="h-[17px] w-[17px]" strokeWidth={1.9} fill={note.pinned ? 'currentColor' : 'none'} />
+              <Pin
+                className="h-[17px] w-[17px]"
+                strokeWidth={1.9}
+                fill={note.pinned ? 'currentColor' : 'none'}
+              />
             </motion.button>
 
             <motion.button
@@ -438,7 +368,7 @@ export function EditorView({
                 triggerHaptic(7, settings.haptics)
                 const nextLocked = !note.locked
                 void onSaveNote(note.id, { locked: nextLocked })
-                if (nextLocked) setMode('preview')
+                setMode(nextLocked ? 'read' : 'live')
               }}
               className="flex h-[38px] w-[38px] items-center justify-center rounded-full cursor-pointer"
               style={{
@@ -475,13 +405,13 @@ export function EditorView({
 
         {/* Scrollable breathing canvas */}
         <motion.div
-          animate={{ scale: aaOpen || folderPickerOpen ? 0.97 : 1 }}
+          animate={{ scale: aaOpen || folderPickerOpen || templatesOpen ? 0.97 : 1 }}
           transition={SPRINGS.sheet}
           onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 10)}
-          className="flex-1 overflow-y-auto no-scrollbar px-5 pt-3 pb-[110px]"
+          className="flex-1 overflow-y-auto no-scrollbar px-5 pt-3 pb-[148px]"
           style={{ transformOrigin: 'top center' }}
         >
-          {/* Edit / Preview sliding pill toggle + optional reading stats */}
+          {/* Live / Source / Read sliding pill toggle + compact reading stats */}
           <div className="flex items-center justify-between gap-2 mb-4">
             <div
               className="relative inline-flex rounded-full p-1"
@@ -490,18 +420,18 @@ export function EditorView({
                 border: '1px solid var(--border-hairline)',
               }}
             >
-              {(['edit', 'preview'] as const).map((m) => {
+              {(['live', 'source', 'read'] as const).map((m) => {
                 const active = mode === m
                 return (
                   <button
                     key={m}
                     type="button"
-                    disabled={m === 'edit' && note.locked}
+                    disabled={m !== 'read' && note.locked}
                     onClick={() => {
                       triggerHaptic(5, settings.haptics)
                       setMode(m)
                     }}
-                    className="relative h-[30px] rounded-full px-3.5 text-[12px] font-semibold cursor-pointer disabled:opacity-35"
+                    className="relative h-[30px] rounded-full px-3 text-[12px] font-semibold cursor-pointer disabled:opacity-35"
                     style={{ color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)' }}
                   >
                     {active && (
@@ -532,7 +462,7 @@ export function EditorView({
           </div>
 
           {/* Auto-expanding Title */}
-          {mode === 'edit' && !note.locked ? (
+          {mode !== 'read' && !note.locked ? (
             <textarea
               ref={titleRef}
               rows={1}
@@ -647,33 +577,73 @@ export function EditorView({
               ))}
           </div>
 
-          {/* Body Editor or Interactive Markdown Preview */}
-          {mode === 'edit' && !note.locked ? (
-            <textarea
-              ref={bodyRef}
-              value={body}
-              onChange={(e) => handleBodyChange(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Start writing… use - [ ] for tasks, ==highlight==, or # headings"
-              className="selectable-text w-full resize-none bg-transparent outline-none placeholder:text-[var(--ink-tertiary)] overflow-hidden min-h-[340px]"
-              style={editorFontStyle}
-            />
-          ) : (
-            <MarkdownRenderer
-              content={body}
-              onToggleCheckbox={handleToggleCheckboxInPreview}
-              haptics={settings.haptics}
-              style={editorFontStyle}
-            />
-          )}
+          {/* CodeMirror 6 Body Editor (Live Preview / Source / Read Lock) */}
+          <TarzCodeEditor
+            ref={editorRef}
+            noteKey={note.id}
+            value={body}
+            mode={note.locked ? 'read' : mode}
+            autoPair={settings.autoPairMarkdown}
+            pluginExtensions={pluginExtensions}
+            style={editorCssVars}
+            onChange={handleBodyChange}
+            onHistoryChange={(u, r) => {
+              setCanUndo(u)
+              setCanRedo(r)
+            }}
+            onCheckboxToggle={() => triggerHaptic(9, settings.haptics)}
+          />
         </motion.div>
 
-        {/* Keyboard-aware Formatting Strip (only in Edit mode) */}
-        {mode === 'edit' && !note.locked && !aaOpen && !folderPickerOpen && (
+        {/* Writing Stats Plugin floating pill */}
+        {showWritingStatsPill && !aaOpen && !folderPickerOpen && !templatesOpen && (
+          <div
+            className="pointer-events-none fixed left-0 right-0 z-20 flex justify-center px-4"
+            style={{
+              bottom:
+                mode !== 'read' && !note.locked
+                  ? 'calc(66px + env(safe-area-inset-bottom))'
+                  : 'calc(18px + env(safe-area-inset-bottom))',
+            }}
+          >
+            <div
+              className="tarz-dock inline-flex items-center gap-2.5 rounded-full px-3.5 py-1.5 text-[11px] font-semibold tabular-nums"
+              style={{ border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)' }}
+            >
+              <span>{stats.words} words</span>
+              {showCharsInPill && (
+                <span style={{ color: 'var(--ink-tertiary)' }}>{stats.characters} chars</span>
+              )}
+              <span style={{ color: 'var(--ink-secondary)' }}>~{stats.readMinutes}m</span>
+              <div className="flex items-center gap-1.5">
+                <div
+                  className="h-[4px] w-[38px] overflow-hidden rounded-full"
+                  style={{ backgroundColor: 'var(--bg-recessed)' }}
+                >
+                  <div
+                    className="h-full rounded-full transition-all duration-200"
+                    style={{
+                      width: `${goalPct}%`,
+                      backgroundColor: goalPct >= 100 ? 'var(--success)' : 'var(--accent-coral)',
+                    }}
+                  />
+                </div>
+                <span style={{ color: goalPct >= 100 ? 'var(--success)' : 'var(--ink-secondary)' }}>
+                  {goalPct}%
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Keyboard-aware Formatting Strip (Live & Source modes) */}
+        {mode !== 'read' && !note.locked && !aaOpen && !folderPickerOpen && !templatesOpen && (
           <FormattingStrip
-            onAction={applyFormat}
-            canUndo={historyIdx > 0}
-            canRedo={historyIdx < history.length - 1}
+            onAction={handleFormatAction}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            pluginButtons={pluginToolbarButtons}
+            onPluginButtonPress={handlePluginButtonPress}
             haptics={settings.haptics}
           />
         )}
@@ -696,6 +666,94 @@ export function EditorView({
         onDuplicate={() => onDuplicate(note.id)}
         onOpenMoveFolder={() => setFolderPickerOpen(true)}
       />
+
+      {/* Quick Templates Sheet */}
+      <SpringSheet
+        open={templatesOpen}
+        onClose={() => setTemplatesOpen(false)}
+        ariaLabel="Quick templates"
+      >
+        <div className="flex flex-col gap-2 pb-2">
+          <h3 className="px-1 text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+            Quick Templates
+          </h3>
+          <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => insertTemplate(nowStamp(), 'date & time')}
+              className="flex h-[52px] w-full items-center gap-3 px-4 text-left cursor-pointer active:bg-[var(--bg-recessed)]"
+            >
+              <Clock className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-coral)' }} />
+              <div>
+                <div className="text-[14px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                  Date & Time Stamp
+                </div>
+                <div className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                  {nowStamp()}
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                insertTemplate(
+                  `\n## Focus\n- [ ] \n\n## Log\n- \n\n## Reflection\n`,
+                  'Daily Note layout'
+                )
+              }
+              className="flex h-[52px] w-full items-center gap-3 px-4 text-left cursor-pointer active:bg-[var(--bg-recessed)]"
+            >
+              <FileText className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+              <div>
+                <div className="text-[14px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                  Daily Note Layout
+                </div>
+                <div className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                  Focus checklist, log & reflection
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                insertTemplate(
+                  `\n## Meeting Notes\n**Date:** ${nowStamp()}\n**Topics:**\n- \n\n## Action Items\n- [ ] \n`,
+                  'Meeting Notes'
+                )
+              }
+              className="flex h-[52px] w-full items-center gap-3 px-4 text-left cursor-pointer active:bg-[var(--bg-recessed)]"
+            >
+              <FileText className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+              <div>
+                <div className="text-[14px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                  Meeting Notes
+                </div>
+                <div className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                  Date, topics & action items
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => insertTemplate(`\n${customSnippet}`, 'custom snippet')}
+              className="flex h-[52px] w-full items-center gap-3 px-4 text-left cursor-pointer active:bg-[var(--bg-recessed)]"
+            >
+              <Sparkles className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-coral)' }} />
+              <div className="min-w-0">
+                <div className="text-[14px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                  Custom Snippet
+                </div>
+                <div className="text-[11px] truncate" style={{ color: 'var(--ink-secondary)' }}>
+                  Editable in Settings → Plugins
+                </div>
+              </div>
+            </button>
+          </div>
+        </div>
+      </SpringSheet>
 
       {/* Folder Picker Sheet */}
       <SpringSheet

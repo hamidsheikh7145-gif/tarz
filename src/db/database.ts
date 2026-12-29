@@ -114,6 +114,20 @@ export interface TaskItem {
   order: number
 }
 
+export interface PluginRecord {
+  id: string
+  name: string
+  version: string
+  author: string
+  description: string
+  enabled: boolean
+  isBuiltIn: boolean
+  code?: string
+  settings: Record<string, string | number | boolean>
+  createdAt: number
+  updatedAt: number
+}
+
 export interface AppSettings {
   id: 'preferences'
   theme: ThemeId
@@ -128,6 +142,7 @@ export interface AppSettings {
   haptics: boolean
   compactCards: boolean
   autoArchiveEmpty: boolean
+  safeMode?: boolean
   viewMode: 'list' | 'grid'
   hasSeeded: boolean
 }
@@ -146,6 +161,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   haptics: true,
   compactCards: false,
   autoArchiveEmpty: false,
+  safeMode: false,
   viewMode: 'list',
   hasSeeded: true,
 }
@@ -155,6 +171,7 @@ class TarzDatabase extends Dexie {
   folders!: Table<Folder, string>
   tasks!: Table<TaskItem, string>
   settings!: Table<AppSettings, string>
+  plugins!: Table<PluginRecord, string>
 
   constructor() {
     super('tarz_notes_db')
@@ -163,6 +180,20 @@ class TarzDatabase extends Dexie {
       folders: 'id, name, order, createdAt',
       tasks: 'id, completed, dueDate, order, createdAt',
       settings: 'id',
+    })
+    this.version(2).stores({
+      notes: 'id, folderId, pinned, archived, deletedAt, createdAt, updatedAt, *tags',
+      folders: 'id, name, order, createdAt',
+      tasks: 'id, completed, dueDate, order, createdAt',
+      settings: 'id',
+      plugins: 'id, isBuiltIn, enabled, createdAt, updatedAt',
+    })
+    this.version(3).stores({
+      notes: 'id, folderId, pinned, archived, deletedAt, createdAt, updatedAt, *tags',
+      folders: 'id, name, order, createdAt',
+      tasks: 'id, completed, dueDate, order, createdAt',
+      settings: 'id',
+      plugins: 'id, isBuiltIn, enabled, createdAt, updatedAt',
     })
   }
 }
@@ -423,4 +454,20 @@ export async function deleteTask(id: string): Promise<void> {
 export async function updateSettings(changes: Partial<AppSettings>): Promise<void> {
   const current = (await db.settings.get('preferences')) ?? DEFAULT_SETTINGS
   await db.settings.put({ ...current, ...changes, id: 'preferences' })
+}
+
+export async function upsertPlugin(plugin: PluginRecord): Promise<void> {
+  await db.plugins.put(plugin)
+  void requestPersistentStorage()
+}
+
+export async function updatePlugin(id: string, changes: Partial<PluginRecord>): Promise<void> {
+  await db.plugins.update(id, {
+    ...changes,
+    updatedAt: changes.updatedAt ?? Date.now(),
+  })
+}
+
+export async function deletePlugin(id: string): Promise<void> {
+  await db.plugins.delete(id)
 }

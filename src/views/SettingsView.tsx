@@ -8,6 +8,7 @@ import {
   Download,
   FileJson,
   HardDriveUpload,
+  Puzzle,
   Trash2,
 } from 'lucide-react'
 import {
@@ -17,9 +18,11 @@ import {
   type Folder,
   type FontId,
   type Note,
+  type PluginRecord,
   type TaskItem,
   type ThemeId,
 } from '../db/database'
+import type { PluginSettingField } from '../plugins/types'
 import {
   exportAllNotesZip,
   exportFullJsonBackup,
@@ -30,11 +33,15 @@ import { SPRINGS, TAP_SCALE } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 import { TactileToggle } from '../components/TactileToggle'
 import { ConfirmSheet } from '../components/ConfirmSheet'
+import { PluginsView } from '../components/PluginsView'
 
 interface SettingsViewProps {
   notes: Note[]
   folders: Folder[]
   tasks: TaskItem[]
+  plugins: PluginRecord[]
+  pluginSettingSchemas: Record<string, PluginSettingField[]>
+  pluginErrors: Record<string, string>
   settings: AppSettings
   showTrashInitially?: boolean
   onBackFromTrash?: () => void
@@ -52,6 +59,9 @@ export function SettingsView({
   notes,
   folders,
   tasks,
+  plugins,
+  pluginSettingSchemas,
+  pluginErrors,
   settings,
   showTrashInitially = false,
   onBackFromTrash,
@@ -62,6 +72,7 @@ export function SettingsView({
   onToast,
 }: SettingsViewProps) {
   const [inTrash, setInTrash] = useState(showTrashInitially)
+  const [inPlugins, setInPlugins] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [confirmPermanent, setConfirmPermanent] = useState<Note | null>(null)
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false)
@@ -116,6 +127,20 @@ export function SettingsView({
     } finally {
       setBusy(null)
     }
+  }
+
+  if (inPlugins) {
+    return (
+      <PluginsView
+        plugins={plugins}
+        settingSchemas={pluginSettingSchemas}
+        errors={pluginErrors}
+        settings={settings}
+        onBack={() => setInPlugins(false)}
+        onUpdateSettings={onUpdateSettings}
+        onToast={onToast}
+      />
+    )
   }
 
   if (inTrash) {
@@ -405,6 +430,41 @@ export function SettingsView({
             />
           </div>
         </div>
+      </section>
+
+      {/* Extensions / Plugins */}
+      <section className="flex flex-col gap-2">
+        <h2 className="px-1 text-[13px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+          Extensions
+        </h2>
+        <motion.button
+          type="button"
+          whileTap={{ scale: TAP_SCALE.card }}
+          transition={SPRINGS.tap}
+          onClick={() => {
+            triggerHaptic(6, settings.haptics)
+            setInPlugins(true)
+          }}
+          className="tarz-card flex h-[58px] w-full items-center justify-between px-4 text-left cursor-pointer"
+        >
+          <div className="flex items-center gap-3">
+            <span
+              className="flex h-9 w-9 items-center justify-center rounded-[12px]"
+              style={{ backgroundColor: 'var(--accent-coral-soft)', color: 'var(--accent-coral)' }}
+            >
+              <Puzzle className="h-[18px] w-[18px]" strokeWidth={1.9} />
+            </span>
+            <div>
+              <div className="text-[14.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                Plugins
+              </div>
+              <div className="text-[11.5px]" style={{ color: 'var(--ink-secondary)' }}>
+                {plugins.filter((p) => p.enabled).length} active · Built-in & custom JS
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="h-4 w-4" style={{ color: 'var(--ink-tertiary)' }} />
+        </motion.button>
       </section>
 
       {/* Data Backup & Safety */}

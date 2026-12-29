@@ -7,6 +7,7 @@ import {
   type AppSettings,
   type Folder,
   type Note,
+  type PluginRecord,
   type TaskItem,
 } from '../db/database'
 import { parseFrontmatter } from './markdown'
@@ -100,11 +101,12 @@ export async function exportAllNotesZip(): Promise<{ noteCount: number; taskCoun
 
 export interface FullJsonBackup {
   app: 'Tarz'
-  version: 1
+  version: 1 | 2
   exportedAt: number
   notes: Note[]
   folders: Folder[]
   tasks: TaskItem[]
+  plugins?: PluginRecord[]
   settings?: AppSettings
 }
 
@@ -112,21 +114,24 @@ export async function exportFullJsonBackup(): Promise<{
   noteCount: number
   folderCount: number
   taskCount: number
+  pluginCount: number
 }> {
-  const [notes, folders, tasks, settings] = await Promise.all([
+  const [notes, folders, tasks, plugins, settings] = await Promise.all([
     db.notes.toArray(),
     db.folders.toArray(),
     db.tasks.toArray(),
+    db.plugins.toArray(),
     db.settings.get('preferences'),
   ])
 
   const payload: FullJsonBackup = {
     app: 'Tarz',
-    version: 1,
+    version: 2,
     exportedAt: Date.now(),
     notes,
     folders,
     tasks,
+    plugins,
     settings: settings ?? DEFAULT_SETTINGS,
   }
 
@@ -134,7 +139,12 @@ export async function exportFullJsonBackup(): Promise<{
     type: 'application/json;charset=utf-8',
   })
   triggerBlobDownload(blob, `tarz-full-backup-${toDateKey(Date.now())}.json`)
-  return { noteCount: notes.length, folderCount: folders.length, taskCount: tasks.length }
+  return {
+    noteCount: notes.length,
+    folderCount: folders.length,
+    taskCount: tasks.length,
+    pluginCount: plugins.length,
+  }
 }
 
 export interface ImportSummary {
@@ -210,6 +220,19 @@ export async function importBackupFile(file: File): Promise<ImportSummary> {
         if (!existing) {
           await db.tasks.put(t)
           summary.tasksAdded++
+        }
+      }
+    }
+
+    if (Array.isArray(parsed.plugins)) {
+      for (const p of parsed.plugins) {
+        if (!p || typeof p.id !== 'string' || typeof p.name !== 'string') continue
+        const existing = await db.plugins.get(p.id)
+        if (!existing || (p.updatedAt || 0) > existing.updatedAt) {
+          await db.plugins.put({
+            ...p,
+            settings: p.settings && typeof p.settings === 'object' ? p.settings : {},
+          })
         }
       }
     }

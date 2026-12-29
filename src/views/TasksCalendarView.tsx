@@ -262,27 +262,27 @@ export function TasksCalendarView({
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, height: 0 }}
                         transition={SPRINGS.list}
-                        className="flex items-center justify-between pl-1.5 pr-2 py-0.5"
+                        className="flex items-start justify-between pl-1 pr-1"
                       >
-                        <div className="flex items-center min-w-0 flex-1">
+                        <div className="flex items-start min-w-0 flex-1">
                           <AnimatedCheckbox
                             checked={task.completed}
                             haptics={settings.haptics}
                             label={`Complete ${task.title}`}
                             onChange={() => onToggleTask(task.id)}
                           />
-                          <span
-                            className="selectable-text text-[14.5px] font-medium truncate pr-2"
+                          <div
+                            className="selectable-text flex-1 min-w-0 py-[11px] pr-1 text-[15px] font-medium leading-[22px] break-words"
                             style={{ color: 'var(--ink-primary)' }}
                           >
                             {task.title}
-                          </span>
+                          </div>
                         </div>
                         <button
                           type="button"
                           aria-label={`Delete ${task.title}`}
                           onClick={() => onDeleteTask(task.id)}
-                          className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full cursor-pointer opacity-55 active:opacity-100"
+                          className="flex h-[44px] w-[40px] shrink-0 items-center justify-center rounded-full cursor-pointer opacity-55 active:opacity-100"
                           style={{ color: 'var(--ink-tertiary)' }}
                         >
                           <Trash2 className="h-[15px] w-[15px]" strokeWidth={1.8} />
@@ -298,18 +298,18 @@ export function TasksCalendarView({
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, height: 0 }}
                         transition={SPRINGS.list}
-                        className="flex items-center justify-between pl-1.5 pr-3 py-1"
+                        className="flex items-start justify-between pl-1 pr-3"
                       >
-                        <div className="flex items-center min-w-0 flex-1">
+                        <div className="flex items-start min-w-0 flex-1">
                           <AnimatedCheckbox
                             checked={item.checked}
                             haptics={settings.haptics}
                             label={`Complete ${item.text}`}
                             onChange={() => onToggleNoteChecklist(item.noteId, item.lineIndex)}
                           />
-                          <div className="min-w-0 flex-1">
+                          <div className="min-w-0 flex-1 py-[11px]">
                             <div
-                              className="selectable-text text-[14px] font-medium truncate"
+                              className="selectable-text text-[15px] font-medium leading-[22px] break-words"
                               style={{ color: 'var(--ink-primary)' }}
                             >
                               {item.text}
@@ -317,11 +317,11 @@ export function TasksCalendarView({
                             <button
                               type="button"
                               onClick={() => onOpenNote(item.noteId)}
-                              className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
+                              className="mt-1 inline-flex items-center gap-1 text-[11.5px] leading-[16px] font-medium cursor-pointer"
                               style={{ color: 'var(--ink-tertiary)' }}
                             >
-                              <FileText className="h-3 w-3" />
-                              {item.noteTitle}
+                              <FileText className="h-3 w-3 shrink-0" />
+                              <span className="truncate">{item.noteTitle}</span>
                             </button>
                           </div>
                         </div>
@@ -350,27 +350,31 @@ export function TasksCalendarView({
                   {completedStandalone.map((task) => (
                     <div
                       key={task.id}
-                      className="flex items-center justify-between pl-1.5 pr-2 py-0.5"
+                      className="flex items-start justify-between pl-1 pr-1"
                     >
-                      <div className="flex items-center min-w-0 flex-1">
+                      <div className="flex items-start min-w-0 flex-1">
                         <AnimatedCheckbox
                           checked
                           haptics={settings.haptics}
                           label={`Reopen ${task.title}`}
                           onChange={() => onToggleTask(task.id)}
                         />
-                        <span
-                          className="text-[14px] line-through opacity-50 truncate pr-2"
-                          style={{ color: 'var(--ink-secondary)' }}
+                        <div
+                          className="flex-1 min-w-0 py-[11px] pr-1 text-[15px] leading-[22px] break-words opacity-52"
+                          style={{
+                            color: 'var(--ink-secondary)',
+                            textDecoration: 'line-through',
+                            textDecorationThickness: '1.5px',
+                          }}
                         >
                           {task.title}
-                        </span>
+                        </div>
                       </div>
                       <button
                         type="button"
                         aria-label={`Delete ${task.title}`}
                         onClick={() => onDeleteTask(task.id)}
-                        className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full cursor-pointer opacity-50"
+                        className="flex h-[44px] w-[40px] shrink-0 items-center justify-center rounded-full cursor-pointer opacity-50"
                         style={{ color: 'var(--ink-tertiary)' }}
                       >
                         <Trash2 className="h-[15px] w-[15px]" strokeWidth={1.8} />
@@ -380,30 +384,34 @@ export function TasksCalendarView({
                   {completedInline.map((item) => (
                     <div
                       key={`${item.noteId}_${item.lineIndex}`}
-                      className="flex items-center justify-between pl-1.5 pr-3 py-1"
+                      className="flex items-start justify-between pl-1 pr-3"
                     >
-                      <div className="flex items-center min-w-0 flex-1">
+                      <div className="flex items-start min-w-0 flex-1">
                         <AnimatedCheckbox
                           checked
                           haptics={settings.haptics}
                           label={`Reopen ${item.text}`}
                           onChange={() => onToggleNoteChecklist(item.noteId, item.lineIndex)}
                         />
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-0 flex-1 py-[11px]">
                           <div
-                            className="text-[14px] line-through opacity-50 truncate"
-                            style={{ color: 'var(--ink-secondary)' }}
+                            className="text-[15px] leading-[22px] break-words opacity-52"
+                            style={{
+                              color: 'var(--ink-secondary)',
+                              textDecoration: 'line-through',
+                              textDecorationThickness: '1.5px',
+                            }}
                           >
                             {item.text}
                           </div>
                           <button
                             type="button"
                             onClick={() => onOpenNote(item.noteId)}
-                            className="inline-flex items-center gap-1 text-[11px] cursor-pointer"
+                            className="mt-1 inline-flex items-center gap-1 text-[11.5px] leading-[16px] cursor-pointer"
                             style={{ color: 'var(--ink-tertiary)' }}
                           >
-                            <FileText className="h-3 w-3" />
-                            {item.noteTitle}
+                            <FileText className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{item.noteTitle}</span>
                           </button>
                         </div>
                       </div>
@@ -575,7 +583,7 @@ export function TasksCalendarView({
                   {selectedEntry.tasks.map((t) => (
                     <div
                       key={t.id}
-                      className="flex items-center gap-0.5 rounded-[14px] pl-1 pr-3"
+                      className="flex items-start rounded-[14px] pl-0.5 pr-3"
                       style={{ backgroundColor: 'var(--bg-recessed)' }}
                     >
                       <AnimatedCheckbox
@@ -584,12 +592,20 @@ export function TasksCalendarView({
                         haptics={settings.haptics}
                         onChange={() => onToggleTask(t.id)}
                       />
-                      <span
-                        className={`text-[13.5px] truncate ${t.completed ? 'line-through opacity-50' : ''}`}
-                        style={{ color: 'var(--ink-primary)' }}
+                      <div
+                        className={`flex-1 min-w-0 py-[11px] text-[15px] leading-[22px] break-words ${t.completed ? 'opacity-52' : ''}`}
+                        style={{
+                          color: 'var(--ink-primary)',
+                          ...(t.completed
+                            ? {
+                                textDecoration: 'line-through',
+                                textDecorationThickness: '1.5px',
+                              }
+                            : {}),
+                        }}
                       >
                         {t.title}
-                      </span>
+                      </div>
                     </div>
                   ))}
                 </div>

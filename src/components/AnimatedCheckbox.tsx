@@ -33,7 +33,7 @@ export function AnimatedCheckbox({
         triggerHaptic(10, haptics)
         onChange()
       }}
-      className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-coral)]"
+      className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-coral)]"
     >
       <motion.span
         className="relative flex items-center justify-center rounded-full"
