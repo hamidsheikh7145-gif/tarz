@@ -363,8 +363,17 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
         replaceRange(from: number, to: number, insert: string) {
           const view = viewRef.current
           if (!view) return
+          let end = to
+          if (insert.endsWith(']]')) {
+            const after2 = view.state.sliceDoc(to, to + 2)
+            if (after2 === ']]') {
+              end = to + 2
+            } else if (after2.startsWith(']')) {
+              end = to + 1
+            }
+          }
           view.dispatch({
-            changes: { from, to, insert },
+            changes: { from, to: end, insert },
             selection: EditorSelection.cursor(from + insert.length),
             userEvent: 'input.complete',
           })
