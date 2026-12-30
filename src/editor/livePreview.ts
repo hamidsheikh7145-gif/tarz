@@ -24,6 +24,9 @@ interface LivePreviewOptions {
   onImageClick?: (payload: InlineImageClickPayload) => void
   onWikiLinkClick?: (title: string) => void
   readOnly?: boolean
+  manuscriptMode?: boolean
+  bookIndent?: boolean
+  dropCap?: boolean
 }
 
 class CheckboxWidget extends WidgetType {
@@ -321,6 +324,43 @@ class YouTubeWidget extends WidgetType {
   }
 }
 
+class SceneBreakWidget extends WidgetType {
+  eq(): boolean {
+    return true
+  }
+
+  toDOM(): HTMLElement {
+    const span = document.createElement('span')
+    span.className = 'tarz-cm-scenebreak-glyph'
+    span.textContent = '•  •  •'
+    span.setAttribute('aria-hidden', 'true')
+    return span
+  }
+}
+
+class CalloutLabelWidget extends WidgetType {
+  readonly label: string
+
+  constructor(label: string) {
+    super()
+    this.label = label
+  }
+
+  eq(other: CalloutLabelWidget): boolean {
+    return other.label === this.label
+  }
+
+  toDOM(): HTMLElement {
+    const span = document.createElement('span')
+    span.textContent = `${this.label.toUpperCase()}  `
+    span.style.fontSize = '0.72em'
+    span.style.fontWeight = '700'
+    span.style.letterSpacing = '0.07em'
+    span.style.opacity = '0.78'
+    return span
+  }
+}
+
 const headingLineDecos = {
   1: Decoration.line({ class: 'tarz-cm-h1' }),
   2: Decoration.line({ class: 'tarz-cm-h2' }),
@@ -328,6 +368,16 @@ const headingLineDecos = {
 } as const
 
 const quoteLineDeco = Decoration.line({ class: 'tarz-cm-quote' })
+const sceneBreakLineDeco = Decoration.line({ class: 'tarz-cm-scenebreak' })
+const indentedBlockLineDeco = Decoration.line({ class: 'tarz-cm-indented-block' })
+const noIndentLineDeco = Decoration.line({ class: 'tarz-cm-no-indent' })
+const dropCapLineDeco = Decoration.line({ class: 'tarz-cm-dropcap tarz-cm-no-indent' })
+const calloutLineDecos: Record<string, Decoration> = {
+  note: Decoration.line({ class: 'tarz-cm-callout tarz-cm-callout-note' }),
+  tip: Decoration.line({ class: 'tarz-cm-callout tarz-cm-callout-tip' }),
+  warning: Decoration.line({ class: 'tarz-cm-callout tarz-cm-callout-warning' }),
+  quote: Decoration.line({ class: 'tarz-cm-callout tarz-cm-callout-quote' }),
+}
 const codeFenceLineDeco = Decoration.line({ class: 'tarz-cm-codeblock-fence' })
 const codeBlockLineDeco = Decoration.line({ class: 'tarz-cm-codeblock-line' })
 const taskCheckedTextDeco = Decoration.mark({ class: 'tarz-cm-task-done' })
@@ -335,7 +385,14 @@ const boldItalicDeco = Decoration.mark({ class: 'tarz-cm-bold-italic' })
 const boldDeco = Decoration.mark({ class: 'tarz-cm-bold' })
 const italicDeco = Decoration.mark({ class: 'tarz-cm-italic' })
 const strikeDeco = Decoration.mark({ class: 'tarz-cm-strike' })
-const highlightDeco = Decoration.mark({ class: 'tarz-cm-highlight' })
+const highlightDecos: Record<string, Decoration> = {
+  amber: Decoration.mark({ class: 'tarz-cm-hl-amber' }),
+  sage: Decoration.mark({ class: 'tarz-cm-hl-sage' }),
+  coral: Decoration.mark({ class: 'tarz-cm-hl-coral' }),
+  sky: Decoration.mark({ class: 'tarz-cm-hl-sky' }),
+  lavender: Decoration.mark({ class: 'tarz-cm-hl-lavender' }),
+  sand: Decoration.mark({ class: 'tarz-cm-hl-sand' }),
+}
 const codeInlineDeco = Decoration.mark({ class: 'tarz-cm-inline-code' })
 const mutedMarkerDeco = Decoration.mark({ class: 'tarz-cm-syntax-muted' })
 const hideDeco = Decoration.replace({})
@@ -355,12 +412,15 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
   const entries: { from: number; to: number; deco: Decoration; priority: number }[] = []
 
   // Quick check whether the document even contains a code fence before scanning backward
-  const hasFences = view.visibleRanges.some((r) => doc.sliceString(r.from, r.to).includes('```')) ||
+  const hasFences =
+    view.visibleRanges.some((r) => doc.sliceString(r.from, r.to).includes('```')) ||
     doc.sliceString(0, view.visibleRanges[0]?.from ?? 0).includes('```')
 
   for (const { from: vpFrom, to: vpTo } of view.visibleRanges) {
     let lineNo = doc.lineAt(vpFrom).number
     let inCodeBlock = false
+    let afterBreakOrHeading = lineNo === 1
+    let allowDropCap = lineNo === 1
 
     if (hasFences && lineNo > 1) {
       for (let i = 1; i < lineNo; i++) {
@@ -384,12 +444,20 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
           entries.push({ from: line.from, to: line.to, deco: mutedMarkerDeco, priority: 2 })
         }
         inCodeBlock = !inCodeBlock
+        afterBreakOrHeading = true
+        allowDropCap = false
         lineNo++
         continue
       }
 
       if (inCodeBlock) {
         entries.push({ from: line.from, to: line.from, deco: codeBlockLineDeco, priority: 0 })
+        lineNo++
+        continue
+      }
+
+      // Empty line keeps break/heading flag for manuscript mode
+      if (!text.trim()) {
         lineNo++
         continue
       }
@@ -406,11 +474,32 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
             }),
             priority: 2,
           })
+          afterBreakOrHeading = true
+          allowDropCap = false
           lineNo++
           continue
         } else {
           entries.push({ from: line.from, to: line.to, deco: mutedMarkerDeco, priority: 2 })
         }
+      }
+
+      // Ornamental Scene Break (***, ---, ___)
+      if (/^\s*([-*_]){3,}\s*$/.test(text)) {
+        entries.push({ from: line.from, to: line.from, deco: sceneBreakLineDeco, priority: 0 })
+        if (!isLineFocused) {
+          entries.push({
+            from: line.from,
+            to: line.to,
+            deco: Decoration.replace({ widget: new SceneBreakWidget() }),
+            priority: 2,
+          })
+        } else {
+          entries.push({ from: line.from, to: line.to, deco: mutedMarkerDeco, priority: 1 })
+        }
+        afterBreakOrHeading = true
+        allowDropCap = Boolean(opts.dropCap)
+        lineNo++
+        continue
       }
 
       // Headings (#, ##, ###)
@@ -430,18 +519,83 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
           deco: isLineFocused ? mutedMarkerDeco : hideDeco,
           priority: 1,
         })
+        afterBreakOrHeading = true
+        allowDropCap = level === 1 && Boolean(opts.dropCap)
+        lineNo++
+        continue
       }
 
-      // Blockquote (> )
-      const qMatch = text.match(/^(\s*>\s?)/)
-      if (qMatch) {
-        entries.push({ from: line.from, to: line.from, deco: quoteLineDeco, priority: 0 })
-        const markerEnd = line.from + qMatch[1].length
+      // Obsidian Callouts (> [!note] / [!tip] / [!quote] / [!warning])
+      const calloutMatch = text.match(/^(\s*>\s*)\[!(note|tip|quote|warning)\]\s*/i)
+      if (calloutMatch) {
+        const kind = calloutMatch[2].toLowerCase()
+        entries.push({
+          from: line.from,
+          to: line.from,
+          deco: calloutLineDecos[kind] ?? calloutLineDecos.note,
+          priority: 0,
+        })
+        const markerEnd = line.from + calloutMatch[0].length
         entries.push({
           from: line.from,
           to: markerEnd,
-          deco: isLineFocused ? mutedMarkerDeco : hideDeco,
+          deco: isLineFocused
+            ? mutedMarkerDeco
+            : Decoration.replace({ widget: new CalloutLabelWidget(kind) }),
           priority: 1,
+        })
+        afterBreakOrHeading = true
+        allowDropCap = false
+      } else {
+        // Blockquote (> )
+        const qMatch = text.match(/^(\s*>\s?)/)
+        if (qMatch) {
+          entries.push({ from: line.from, to: line.from, deco: quoteLineDeco, priority: 0 })
+          const markerEnd = line.from + qMatch[1].length
+          entries.push({
+            from: line.from,
+            to: markerEnd,
+            deco: isLineFocused ? mutedMarkerDeco : hideDeco,
+            priority: 1,
+          })
+          afterBreakOrHeading = true
+          allowDropCap = false
+        }
+      }
+
+      // 4-space indented standalone block (NOT a list or task item)
+      const isListOrTask = /^\s*([-*]\s+|\d+\.\s+)/.test(text)
+      const indentSpacesMatch = text.match(/^( {4,})/)
+      if (indentSpacesMatch && !isListOrTask && !text.trimStart().startsWith('>')) {
+        entries.push({ from: line.from, to: line.from, deco: indentedBlockLineDeco, priority: 0 })
+        if (!isLineFocused) {
+          entries.push({
+            from: line.from,
+            to: line.from + indentSpacesMatch[1].length,
+            deco: hideDeco,
+            priority: 1,
+          })
+        } else {
+          entries.push({
+            from: line.from,
+            to: line.from + indentSpacesMatch[1].length,
+            deco: mutedMarkerDeco,
+            priority: 1,
+          })
+        }
+        afterBreakOrHeading = true
+        allowDropCap = false
+      } else if (isListOrTask && indentSpacesMatch) {
+        // Visually nest 4-space indented lists / tasks
+        const levels = Math.min(4, Math.floor(indentSpacesMatch[1].length / 4))
+        entries.push({
+          from: line.from,
+          to: line.from,
+          deco: Decoration.line({
+            class: 'tarz-cm-no-indent',
+            attributes: { style: `padding-left: ${levels * 1.5}em` },
+          }),
+          priority: 0,
         })
       }
 
@@ -453,6 +607,12 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
         const checked = taskMatch[3].toLowerCase() === 'x'
         const bracketStart = line.from + indentLen
         const bracketEnd = bracketStart + bracketLen
+        entries.push({
+          from: line.from,
+          to: line.from,
+          deco: noIndentLineDeco,
+          priority: 0,
+        })
         entries.push({
           from: bracketStart,
           to: bracketEnd,
@@ -472,10 +632,13 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
             })
           }
         }
+        afterBreakOrHeading = false
+        allowDropCap = false
       } else {
-        // Bullet list (-  or * )
+        // Bullet list (- or * )
         const bulletMatch = text.match(/^(\s*)([-*])(\s+)/)
         if (bulletMatch) {
+          entries.push({ from: line.from, to: line.from, deco: noIndentLineDeco, priority: 0 })
           const start = line.from + bulletMatch[1].length
           const end = start + bulletMatch[2].length
           entries.push({
@@ -486,12 +649,24 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
               : Decoration.replace({ widget: new BulletWidget() }),
             priority: 1,
           })
+          afterBreakOrHeading = false
+          allowDropCap = false
+        } else if (opts.manuscriptMode && !calloutMatch && !indentSpacesMatch && !text.trimStart().startsWith('>')) {
+          // Regular paragraph in Manuscript Mode
+          if (afterBreakOrHeading) {
+            entries.push({
+              from: line.from,
+              to: line.from,
+              deco: allowDropCap && opts.dropCap ? dropCapLineDeco : noIndentLineDeco,
+              priority: 0,
+            })
+            afterBreakOrHeading = false
+            allowDropCap = false
+          }
+        } else {
+          afterBreakOrHeading = false
+          allowDropCap = false
         }
-      }
-
-      // Horizontal rule
-      if (/^\s*([-*_]){3,}\s*$/.test(text) && !isLineFocused) {
-        entries.push({ from: line.from, to: line.to, deco: mutedMarkerDeco, priority: 1 })
       }
 
       const occupiedRanges: [number, number][] = []
@@ -535,7 +710,30 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
         entries.push({ from: end - 1, to: end, deco: mDeco, priority: 3 })
       }
 
-      // 3) [[Wiki-Links]]
+      // 3) Theme-adaptive <mark data-hl="color">text</mark> highlights
+      const markTagRe = /<mark\s+data-hl="(amber|sage|coral|sky|lavender|sand)">([^<\n]+)<\/mark>/gi
+      let mk: RegExpExecArray | null
+      while ((mk = markTagRe.exec(text)) !== null) {
+        const start = line.from + mk.index
+        const end = start + mk[0].length
+        if (overlaps(start, end)) continue
+        const colorKey = mk[1].toLowerCase()
+        const openTagLen = `<mark data-hl="${mk[1]}">`.length
+        const closeTagLen = '</mark>'.length
+        const spanFocused = rangeHasCursor(view, start, end, opts.readOnly)
+        occupiedRanges.push([start, end])
+        entries.push({
+          from: start + openTagLen,
+          to: end - closeTagLen,
+          deco: highlightDecos[colorKey] ?? highlightDecos.amber,
+          priority: 2,
+        })
+        const mDeco = spanFocused ? mutedMarkerDeco : hideDeco
+        entries.push({ from: start, to: start + openTagLen, deco: mDeco, priority: 3 })
+        entries.push({ from: end - closeTagLen, to: end, deco: mDeco, priority: 3 })
+      }
+
+      // 4) [[Wiki-Links]]
       const wikiRe = /\[\[([^\]\n]+)\]\]/g
       let wm: RegExpExecArray | null
       while ((wm = wikiRe.exec(text)) !== null) {
@@ -560,7 +758,7 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
         entries.push({ from: innerEnd, to: end, deco: mDeco, priority: 3 })
       }
 
-      // 4) Links [text](url)
+      // 5) Links [text](url)
       const linkRe = /(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)/g
       let lm: RegExpExecArray | null
       while ((lm = linkRe.exec(text)) !== null) {
@@ -586,13 +784,13 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
         entries.push({ from: textEnd, to: end, deco: mDeco, priority: 3 })
       }
 
-      // 5) Symmetric inline spans (reveal raw syntax when cursor touches that span)
+      // 6) Symmetric inline spans (==highlight== defaults to Amber)
       const symPatterns: { re: RegExp; mark: number; deco: Decoration }[] = [
         { re: /\*\*\*([^\n*]+)\*\*\*/g, mark: 3, deco: boldItalicDeco },
         { re: /(?<!\*)\*\*([^\n*]+)\*\*(?!\*)/g, mark: 2, deco: boldDeco },
         { re: /(?<!\*)\*([^\n*\s][^\n*]*?[^\n*\s]|[^\n*\s])\*(?!\*)/g, mark: 1, deco: italicDeco },
         { re: /~~([^\n~]+)~~/g, mark: 2, deco: strikeDeco },
-        { re: /==([^\n=]+)==/g, mark: 2, deco: highlightDeco },
+        { re: /==([^\n=]+)==/g, mark: 2, deco: highlightDecos.amber },
       ]
 
       const matchedSpanRanges: [number, number][] = [...occupiedRanges]

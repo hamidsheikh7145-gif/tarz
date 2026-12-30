@@ -160,11 +160,12 @@ export function App() {
     setPluginRuntime(pluginManager.reload(plugins, Boolean(settings.safeMode)))
   }, [plugins, settings.safeMode])
 
-  // Sync theme & global UI scale to <html> and native Android StatusBar
+  // Sync theme, global UI scale & Fluid Boost 120Hz to <html> and native Android StatusBar
   useEffect(() => {
     const themeId = settings.theme
     document.documentElement.setAttribute('data-theme', themeId)
     document.documentElement.setAttribute('data-ui-scale', settings.uiScale ?? 'default')
+    document.documentElement.setAttribute('data-fluid-boost', settings.fluidBoost ? 'true' : 'false')
     const metaEl = document.getElementById('theme-color-meta')
     if (metaEl) {
       metaEl.setAttribute('content', THEME_META[themeId].themeColor)
@@ -177,7 +178,7 @@ export function App() {
       void StatusBar.setBackgroundColor({ color: bgColor }).catch(() => {})
       void StatusBar.setStyle({ style: iconStyle }).catch(() => {})
     }
-  }, [settings.theme, settings.uiScale])
+  }, [settings.theme, settings.uiScale, settings.fluidBoost])
 
   // Android Back gesture / hash sync
   const overlayStateRef = useRef({
@@ -657,6 +658,10 @@ export function App() {
                     triggerHaptic(7, settings.haptics)
                     void updateNote(n.id, { pinned: !n.pinned })
                   }}
+                  onRenameNote={(noteId, title) => {
+                    void updateNote(noteId, { title })
+                    showToast('Renamed')
+                  }}
                   onArchiveToggle={(n) => {
                     void updateNote(n.id, { archived: !n.archived, pinned: false })
                     showToast(n.archived ? 'Restored from archive' : 'Archived note', {
@@ -705,6 +710,10 @@ export function App() {
                     triggerHaptic(7, settings.haptics)
                     void updateNote(n.id, { pinned: !n.pinned })
                   }}
+                  onRenameNote={(noteId, title) => {
+                    void updateNote(noteId, { title })
+                    showToast('Renamed')
+                  }}
                   onCreateFolder={async (name, color) => {
                     await createFolder(name, color)
                     showToast(`Created “${name}”`)
@@ -728,6 +737,7 @@ export function App() {
                     setShowTrashInSettings(true)
                     setActiveTab('settings')
                   }}
+                  onToast={(m) => showToast(m)}
                 />
               </motion.div>
             )}

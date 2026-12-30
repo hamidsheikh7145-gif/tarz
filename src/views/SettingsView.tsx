@@ -571,6 +571,24 @@ export function SettingsView({
                     haptics={settings.haptics}
                   />
                 </div>
+
+                <div className="flex w-full items-center justify-between gap-3 px-4 py-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14.5px] font-medium" style={{ color: 'var(--ink-primary)' }}>
+                      Fluid Boost (120Hz)
+                    </div>
+                    <div className="text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+                      Swap blur & heavy shadows for crisp 120Hz scroll
+                    </div>
+                  </div>
+                  <TactileToggle
+                    id="toggle-fluid-boost"
+                    checked={Boolean(settings.fluidBoost)}
+                    onChange={(v) => onUpdateSettings({ fluidBoost: v })}
+                    label="Toggle fluid boost"
+                    haptics={settings.haptics}
+                  />
+                </div>
               </div>
             </section>
           </motion.div>

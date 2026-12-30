@@ -12,6 +12,7 @@ import {
   type VaultStatus,
 } from '../db/database'
 import { compressAndSaveImage, fetchAndSaveImageUrl } from '../lib/media'
+import { nativeRequest, type NativeHttpResponse } from '../lib/nativeHttp'
 import type { PromptField } from '../components/PromptFormSheet'
 
 export interface ConsoleLogEntry {
@@ -84,34 +85,48 @@ export async function runCommandScript(
     bridge.onLog?.(entry)
   }
 
+  const normalizeHeaders = (raw?: HeadersInit): Record<string, string> => {
+    const out: Record<string, string> = {}
+    if (!raw) return out
+    if (raw instanceof Headers) {
+      raw.forEach((v, k) => {
+        out[k] = v
+      })
+    } else if (Array.isArray(raw)) {
+      for (const [k, v] of raw) out[k] = v
+    } else {
+      Object.assign(out, raw)
+    }
+    return out
+  }
+
   const smartFetch = async (
     url: string,
     opts?: RequestInit & { useBridge?: boolean }
-  ): Promise<Response> => {
+  ): Promise<NativeHttpResponse> => {
     const proxyBase = bridge.getProxyUrl()
     const shouldProxy = Boolean(opts?.useBridge && proxyBase)
-    const fetchOpts: RequestInit | undefined = opts
-      ? (() => {
-          const { useBridge: _unused, ...rest } = opts
-          return rest
-        })()
-      : undefined
+    const reqOpts = {
+      method: opts?.method || 'GET',
+      headers: normalizeHeaders(opts?.headers),
+      body: typeof opts?.body === 'string' ? opts.body : undefined,
+    }
 
     if (shouldProxy) {
-      return fetch(buildBridgeUrl(proxyBase, url), fetchOpts)
+      return nativeRequest(buildBridgeUrl(proxyBase, url), reqOpts)
     }
 
     try {
-      const res = await fetch(url, fetchOpts)
+      const res = await nativeRequest(url, reqOpts)
       if (!res.ok && proxyBase && res.status >= 400) {
         emitLog('info', [`Direct fetch returned HTTP ${res.status}, trying bridge...`])
-        return fetch(buildBridgeUrl(proxyBase, url), fetchOpts)
+        return nativeRequest(buildBridgeUrl(proxyBase, url), reqOpts)
       }
       return res
     } catch (err) {
       if (proxyBase) {
         emitLog('info', ['Direct fetch failed, retrying via Proxy / Bridge URL...'])
-        return fetch(buildBridgeUrl(proxyBase, url), fetchOpts)
+        return nativeRequest(buildBridgeUrl(proxyBase, url), reqOpts)
       }
       throw err
     }

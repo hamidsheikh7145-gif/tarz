@@ -21,6 +21,7 @@ import {
   undoDepth,
 } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
+import type { HighlightColorId, ReadingWidthId } from '../db/database'
 import { smartPairsExtension } from '../editor/smartPairs'
 import {
   livePreviewExtension,
@@ -38,13 +39,22 @@ export interface WikiTriggerState {
   to: number
 }
 
+export interface FindMatch {
+  from: number
+  to: number
+}
+
 export interface TarzCodeEditorHandle {
   applyFormat: (action: FormatAction) => void
+  applyHighlight: (color: HighlightColorId | 'clear') => void
   insertText: (text: string) => void
   wrapSelection: (before: string, after?: string) => void
   replaceRange: (from: number, to: number, insert: string) => void
   deleteRange: (from: number, to: number) => void
   scrollToLine: (lineNumber: number) => void
+  selectRange: (from: number, to: number) => void
+  findAllMatches: (query: string) => FindMatch[]
+  replaceAllMatches: (query: string, replacement: string) => number
   undo: () => void
   redo: () => void
   focus: () => void
@@ -56,6 +66,10 @@ interface TarzCodeEditorProps {
   noteKey: string
   mode: EditorMode
   autoPair: boolean
+  manuscriptMode?: boolean
+  bookIndent?: boolean
+  dropCap?: boolean
+  readingWidth?: ReadingWidthId
   pluginExtensions: Extension[]
   placeholder?: string
   style?: React.CSSProperties
@@ -76,6 +90,10 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
       noteKey,
       mode,
       autoPair,
+      manuscriptMode = false,
+      bookIndent = false,
+      dropCap = false,
+      readingWidth = 'wide',
       pluginExtensions,
       placeholder = 'Start writing… use - [ ] for tasks, ==highlight==, [[links]], or paste images',
       style,
@@ -115,6 +133,7 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
       smartPairs: Compartment
       livePreview: Compartment
       readOnly: Compartment
+      activeLine: Compartment
       plugins: Compartment
       placeholder: Compartment
     } | null>(null)
@@ -124,16 +143,25 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
         smartPairs: new Compartment(),
         livePreview: new Compartment(),
         readOnly: new Compartment(),
+        activeLine: new Compartment(),
         plugins: new Compartment(),
         placeholder: new Compartment(),
       }
     }
 
-    const buildLiveExt = (m: EditorMode) =>
+    const buildLiveExt = (
+      m: EditorMode,
+      ms: boolean,
+      bi: boolean,
+      dc: boolean
+    ) =>
       m === 'source'
         ? []
         : livePreviewExtension({
             readOnly: m === 'read',
+            manuscriptMode: ms,
+            bookIndent: bi,
+            dropCap: dc,
             onCheckboxToggle: () => onCheckboxRef.current?.(),
             onImageClick: (p) => onImageClickRef.current?.(p),
             onWikiLinkClick: (t) => onWikiClickRef.current?.(t),
@@ -171,7 +199,6 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
           const dt = event.clipboardData
           if (!dt) return false
 
-          // Intercept pasted images -> compress & save locally
           for (const item of Array.from(dt.items)) {
             if (item.type.startsWith('image/')) {
               const file = item.getAsFile()
@@ -183,7 +210,6 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
             }
           }
 
-          // Detect pasted direct image URL -> offer subtle Embed Image toast action
           const text = dt.getData('text/plain')?.trim() || ''
           if (text && isDirectImageUrl(text) && onPasteImageUrlRef.current) {
             onPasteImageUrlRef.current(text)
@@ -199,12 +225,12 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
           keymap.of([...historyKeymap, ...defaultKeymap]),
           markdown(),
           EditorView.lineWrapping,
-          highlightActiveLine(),
+          c.activeLine.of(mode === 'read' ? [] : highlightActiveLine()),
           tarzEditorTheme,
           pasteHandler,
           c.placeholder.of(cmPlaceholder(placeholder)),
           c.smartPairs.of(smartPairsExtension(autoPair && mode !== 'read')),
-          c.livePreview.of(buildLiveExt(mode)),
+          c.livePreview.of(buildLiveExt(mode, manuscriptMode, bookIndent, dropCap)),
           c.readOnly.of([
             EditorState.readOnly.of(mode === 'read'),
             EditorView.editable.of(mode !== 'read'),
@@ -239,7 +265,7 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
       }
     }, [noteKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Sync external value changes (e.g., task toggled from Vault view)
+    // Sync external value changes (e.g., task toggled from Vault or snapshot restore)
     useEffect(() => {
       const view = viewRef.current
       if (!view || internalUpdateRef.current) return
@@ -250,14 +276,15 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
       })
     }, [value])
 
-    // Reconfigure mode, live preview, readOnly
+    // Reconfigure mode, live preview, activeLine, readOnly, manuscript options
     useEffect(() => {
       const view = viewRef.current
       const c = compartmentsRef.current!
       if (!view) return
       view.dispatch({
         effects: [
-          c.livePreview.reconfigure(buildLiveExt(mode)),
+          c.activeLine.reconfigure(mode === 'read' ? [] : highlightActiveLine()),
+          c.livePreview.reconfigure(buildLiveExt(mode, manuscriptMode, bookIndent, dropCap)),
           c.readOnly.reconfigure([
             EditorState.readOnly.of(mode === 'read'),
             EditorView.editable.of(mode !== 'read'),
@@ -265,7 +292,7 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
           c.smartPairs.reconfigure(smartPairsExtension(autoPair && mode !== 'read')),
         ],
       })
-    }, [mode, autoPair]) // eslint-disable-line react-hooks/exhaustive-deps
+    }, [mode, autoPair, manuscriptMode, bookIndent, dropCap]) // eslint-disable-line react-hooks/exhaustive-deps
 
     // Dynamically reconfigure plugin extensions when plugins toggle ON/OFF
     useEffect(() => {
@@ -318,6 +345,30 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
       view.focus()
     }
 
+    const runIndentLines = (delta: 4 | -4) => {
+      const view = viewRef.current
+      if (!view || mode === 'read') return
+      const { from, to } = view.state.selection.main
+      const startLine = view.state.doc.lineAt(from).number
+      const endLine = view.state.doc.lineAt(to).number
+      const changes: { from: number; to: number; insert: string }[] = []
+      for (let ln = startLine; ln <= endLine; ln++) {
+        const line = view.state.doc.line(ln)
+        if (delta > 0) {
+          changes.push({ from: line.from, to: line.from, insert: '    ' })
+        } else {
+          const leading = line.text.match(/^ {1,4}/)?.[0].length ?? 0
+          if (leading > 0) {
+            changes.push({ from: line.from, to: line.from + leading, insert: '' })
+          }
+        }
+      }
+      if (changes.length > 0) {
+        view.dispatch({ changes, userEvent: 'input.indent' })
+      }
+      view.focus()
+    }
+
     useImperativeHandle(
       ref,
       () => ({
@@ -354,9 +405,51 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
             case 'bullet':
               runLinePrefix('- ')
               break
+            case 'indent':
+              runIndentLines(4)
+              break
+            case 'outdent':
+              runIndentLines(-4)
+              break
             case 'image':
+            case 'youtube':
               break
           }
+        },
+        applyHighlight(color: HighlightColorId | 'clear') {
+          const view = viewRef.current
+          if (!view || mode === 'read') return
+          const { from, to } = view.state.selection.main
+          const selected = view.state.sliceDoc(from, to)
+
+          if (color === 'clear') {
+            if (!selected) return
+            const stripped = selected
+              .replace(/^==([\s\S]*?)==$/, '$1')
+              .replace(/^<mark\s+data-hl="[^"]+">([\s\S]*?)<\/mark>$/i, '$1')
+            view.dispatch({
+              changes: { from, to, insert: stripped },
+              selection: EditorSelection.range(from, from + stripped.length),
+              userEvent: 'input.format',
+            })
+            view.focus()
+            return
+          }
+
+          const cleanInner = selected
+            .replace(/^==([\s\S]*?)==$/, '$1')
+            .replace(/^<mark\s+data-hl="[^"]+">([\s\S]*?)<\/mark>$/i, '$1')
+          const before = color === 'amber' ? '==' : `<mark data-hl="${color}">`
+          const after = color === 'amber' ? '==' : '</mark>'
+          view.dispatch({
+            changes: { from, to, insert: `${before}${cleanInner}${after}` },
+            selection: EditorSelection.range(
+              from + before.length,
+              from + before.length + cleanInner.length
+            ),
+            userEvent: 'input.format',
+          })
+          view.focus()
         },
         insertText: runInsert,
         wrapSelection: runWrap,
@@ -366,11 +459,8 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
           let end = to
           if (insert.endsWith(']]')) {
             const after2 = view.state.sliceDoc(to, to + 2)
-            if (after2 === ']]') {
-              end = to + 2
-            } else if (after2.startsWith(']')) {
-              end = to + 1
-            }
+            if (after2 === ']]') end = to + 2
+            else if (after2.startsWith(']')) end = to + 1
           }
           view.dispatch({
             changes: { from, to: end, insert },
@@ -398,6 +488,47 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
           })
           view.focus()
         },
+        selectRange(from: number, to: number) {
+          const view = viewRef.current
+          if (!view) return
+          const safeFrom = Math.max(0, Math.min(view.state.doc.length, from))
+          const safeTo = Math.max(safeFrom, Math.min(view.state.doc.length, to))
+          view.dispatch({
+            selection: EditorSelection.range(safeFrom, safeTo),
+            effects: EditorView.scrollIntoView(safeFrom, { y: 'center' }),
+          })
+        },
+        findAllMatches(query: string): FindMatch[] {
+          const view = viewRef.current
+          if (!view || !query) return []
+          const docStr = view.state.doc.toString().toLowerCase()
+          const needle = query.toLowerCase()
+          const matches: FindMatch[] = []
+          let idx = 0
+          while ((idx = docStr.indexOf(needle, idx)) !== -1) {
+            matches.push({ from: idx, to: idx + needle.length })
+            idx += Math.max(1, needle.length)
+            if (matches.length >= 500) break
+          }
+          return matches
+        },
+        replaceAllMatches(query: string, replacement: string): number {
+          const view = viewRef.current
+          if (!view || !query || mode === 'read') return 0
+          const docStr = view.state.doc.toString()
+          const needle = query.toLowerCase()
+          const lowerDoc = docStr.toLowerCase()
+          const changes: { from: number; to: number; insert: string }[] = []
+          let idx = 0
+          while ((idx = lowerDoc.indexOf(needle, idx)) !== -1) {
+            changes.push({ from: idx, to: idx + query.length, insert: replacement })
+            idx += Math.max(1, query.length)
+          }
+          if (changes.length > 0) {
+            view.dispatch({ changes, userEvent: 'input.replace' })
+          }
+          return changes.length
+        },
         undo() {
           if (viewRef.current) {
             undo(viewRef.current)
@@ -423,12 +554,17 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
       [mode] // eslint-disable-line react-hooks/exhaustive-deps
     )
 
-    return (
-      <div
-        ref={hostRef}
-        className="tarz-cm-host w-full selectable-text"
-        style={style}
-      />
-    )
+    const hostClasses = [
+      'tarz-cm-host w-full selectable-text',
+      mode === 'read' ? 'tarz-read-mode' : '',
+      manuscriptMode ? 'tarz-manuscript-mode' : '',
+      manuscriptMode && bookIndent ? 'tarz-manuscript-indent' : '',
+      manuscriptMode && dropCap ? 'tarz-manuscript-dropcap' : '',
+      manuscriptMode ? `tarz-manuscript-${readingWidth}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
+
+    return <div ref={hostRef} className={hostClasses} style={style} />
   }
 )

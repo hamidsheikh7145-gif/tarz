@@ -38,6 +38,7 @@ import { VaultDetailSheet } from '../components/VaultDetailSheet'
 import { BulkActionDock } from '../components/BulkActionDock'
 import { SpringSheet } from '../components/SpringSheet'
 import { ConfirmSheet } from '../components/ConfirmSheet'
+import { RenameSheet } from '../components/RenameSheet'
 import { ActionButton, IconButton, SegmentedControl, TagChip } from '../components/ui'
 
 type SortKey = 'updated' | 'rating' | 'title' | 'year' | 'progress'
@@ -133,6 +134,8 @@ export function VaultView({
   const [shelfNameDraft, setShelfNameDraft] = useState('')
   const [shelfIconDraft, setShelfIconDraft] = useState('Layers')
   const [confirmDeleteShelf, setConfirmDeleteShelf] = useState<Shelf | null>(null)
+  const [actionItem, setActionItem] = useState<VaultItem | null>(null)
+  const [renameItem, setRenameItem] = useState<VaultItem | null>(null)
 
   // Multi-select state
   const [selectMode, setSelectMode] = useState(false)
@@ -512,8 +515,8 @@ export function VaultView({
                       onStepProgress={(it, delta) => void onStepProgress(it, delta)}
                       onToggleSelect={toggleSelected}
                       onLongPress={(it) => {
-                        updateSelectMode(true)
-                        setSelectedIds([it.id])
+                        triggerHaptic(12, settings.haptics)
+                        setActionItem(it)
                       }}
                     />
                   ))}
@@ -1075,6 +1078,93 @@ export function VaultView({
           }
         }}
         onCancel={() => setConfirmDeleteShelf(null)}
+      />
+
+      {/* Vault Item Long-Press Action Sheet */}
+      <SpringSheet
+        open={actionItem !== null}
+        onClose={() => setActionItem(null)}
+        ariaLabel="Vault item options"
+      >
+        {actionItem && (
+          <div className="flex flex-col gap-2 pb-2">
+            <h3 className="truncate px-1.5 pb-1 text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+              {actionItem.title}
+            </h3>
+            <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  const it = actionItem
+                  setActionItem(null)
+                  setTimeout(() => setRenameItem(it), 140)
+                }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <Pencil className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                <span className="truncate">Rename</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const it = actionItem
+                  setActionItem(null)
+                  setTimeout(() => {
+                    setEditingItem(it)
+                    setDetailOpen(true)
+                  }, 140)
+                }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <FileText className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                <span className="truncate">Edit details</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = actionItem.id
+                  setActionItem(null)
+                  updateSelectMode(true)
+                  setSelectedIds([id])
+                }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <CheckSquare className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                <span className="truncate">Select multiple</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = actionItem.id
+                  setActionItem(null)
+                  void onDeleteVaultItem(id)
+                }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--danger)' }}
+              >
+                <Trash2 className="h-[17px] w-[17px] shrink-0" />
+                <span className="truncate">Delete</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </SpringSheet>
+
+      <RenameSheet
+        open={renameItem !== null}
+        title="Rename entry"
+        initialValue={renameItem?.title ?? ''}
+        placeholder="Entry title"
+        onSave={(nextTitle) => {
+          if (renameItem && nextTitle.trim()) {
+            void onSaveVaultItem({ ...renameItem, title: nextTitle.trim(), updatedAt: Date.now() })
+          }
+          setRenameItem(null)
+        }}
+        onClose={() => setRenameItem(null)}
       />
     </div>
   )

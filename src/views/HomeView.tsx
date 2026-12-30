@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   List,
   MoreHorizontal,
+  Pencil,
   Pin,
   Plus,
   Search,
@@ -26,6 +27,7 @@ import { NoteCard } from '../components/NoteCard'
 import { AccordionSection } from '../components/AccordionSection'
 import { BulkActionDock } from '../components/BulkActionDock'
 import { SpringSheet } from '../components/SpringSheet'
+import { RenameSheet } from '../components/RenameSheet'
 import { ActionButton, IconButton, SegmentedControl, TagChip } from '../components/ui'
 
 type HomeTab = 'all' | 'pinned' | 'folders'
@@ -41,6 +43,7 @@ interface HomeViewProps {
   onToggleViewMode: () => void
   onChangeSort: (sort: HomeSortId) => void
   onPinToggle: (note: Note) => void
+  onRenameNote: (noteId: string, title: string) => void
   onArchiveToggle: (note: Note) => void
   onDuplicate: (note: Note) => void
   onDelete: (note: Note) => void
@@ -79,6 +82,7 @@ export function HomeView({
   onToggleViewMode,
   onChangeSort,
   onPinToggle,
+  onRenameNote,
   onArchiveToggle,
   onDuplicate,
   onDelete,
@@ -99,6 +103,7 @@ export function HomeView({
   const [pinnedOpen, setPinnedOpen] = useState(true)
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false)
   const [actionNote, setActionNote] = useState<Note | null>(null)
+  const [renameNote, setRenameNote] = useState<Note | null>(null)
   const [moveSheetNote, setMoveSheetNote] = useState<Note | null>(null)
   const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -619,6 +624,19 @@ export function HomeView({
             <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
               <button
                 type="button"
+                onClick={() => {
+                  const t = actionNote
+                  setActionNote(null)
+                  setTimeout(() => setRenameNote(t), 140)
+                }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <Pencil className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                <span className="truncate">Rename note</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => { onPinToggle(actionNote); setActionNote(null) }}
                 className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
                 style={{ color: 'var(--ink-primary)' }}
@@ -781,6 +799,20 @@ export function HomeView({
           </div>
         </div>
       </SpringSheet>
+
+      <RenameSheet
+        open={renameNote !== null}
+        title="Rename note"
+        initialValue={renameNote?.title ?? ''}
+        placeholder="Untitled note"
+        onSave={(nextTitle) => {
+          if (renameNote) {
+            onRenameNote(renameNote.id, nextTitle)
+          }
+          setRenameNote(null)
+        }}
+        onClose={() => setRenameNote(null)}
+      />
     </div>
   )
 }

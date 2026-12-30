@@ -3,8 +3,8 @@ import { db, type CommandRecord } from '../db/database'
 export const STARTER_COMMANDS: Omit<CommandRecord, 'createdAt' | 'updatedAt'>[] = [
   {
     id: 'cmd_anilist_lookup',
-    name: 'AniList Manga/Anime',
-    description: 'Fetches cover, year, chapters/episodes, genres, and summary into Vault via AniList GraphQL.',
+    name: 'Jikan Anime/Manga',
+    description: 'Fetches cover, author/studio, episodes/chapters, rating, and summary via Jikan v4 (AniList fallback).',
     icon: 'BookOpen',
     color: '#4A82B5',
     placement: 'vault',
@@ -12,111 +12,98 @@ export const STARTER_COMMANDS: Omit<CommandRecord, 'createdAt' | 'updatedAt'>[] 
     order: 0,
     code: `const input = await ctx.form([
   { key: 'query', label: 'Title', type: 'text', placeholder: 'e.g. Berserk or Frieren' },
-  { key: 'type', label: 'Format', type: 'select', options: ['MANGA', 'ANIME'], defaultValue: 'MANGA' }
+  { key: 'type', label: 'Format', type: 'select', options: ['manga', 'anime'], defaultValue: 'manga' }
 ]);
 if (!input || !input.query?.trim()) return;
 
-ctx.log('Querying AniList for:', input.query);
-const gql = \`
-query ($search: String, $type: MediaType) {
-  Media(search: $search, type: $type) {
-    title { romaji english }
-    description(asHtml: false)
-    chapters
-    episodes
-    averageScore
-    seasonYear
-    startDate { year }
-    genres
-    coverImage { large }
-    siteUrl
-    staff(perPage: 1) { nodes { name { full } } }
-  }
-}\`;
+const q = input.query.trim();
+const kind = input.type;
+ctx.log('Querying Jikan v4:', kind, q);
 
-const res = await ctx.fetchJSON('https://graphql.anilist.co', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-  body: JSON.stringify({ query: gql, variables: { search: input.query.trim(), type: input.type } })
-});
-
-const m = res?.data?.Media;
-if (!m) {
-  ctx.toast('No match found on AniList');
+const jikan = await ctx.fetchJSON(
+  'https://api.jikan.moe/v4/' + kind + '?q=' + encodeURIComponent(q) + '&limit=1&sfw=true'
+);
+const item = jikan?.data?.[0];
+if (!item) {
+  ctx.toast('No match found on Jikan');
   return;
 }
 
-const title = m.title?.english || m.title?.romaji || input.query.trim();
-const isManga = input.type === 'MANGA';
-const total = isManga ? m.chapters : m.episodes;
-const cleanDesc = (m.description || '').replace(/<[^>]+>/g, '').trim();
+const isManga = kind === 'manga';
+const title = item.title_english || item.title || q;
+const creator = isManga
+  ? (item.authors || []).map((a) => a.name).join(', ')
+  : (item.studios || []).map((s) => s.name).join(', ');
+const year = item.year || (isManga ? item.published?.prop?.from?.year : item.aired?.prop?.from?.year) || null;
 
 await ctx.addToVault({
   title,
-  altTitle: m.title?.romaji && m.title.romaji !== title ? m.title.romaji : '',
   shelf: isManga ? 'Manga' : 'Anime',
   status: 'planned',
-  rating: m.averageScore ? Number((m.averageScore / 10).toFixed(1)) : null,
+  rating: typeof item.score === 'number' ? Number(item.score.toFixed(1)) : null,
   progressCurrent: 0,
-  progressTotal: total || null,
+  progressTotal: isManga ? item.chapters || null : item.episodes || null,
   unit: isManga ? 'Ch' : 'Ep',
-  year: m.seasonYear || m.startDate?.year || null,
-  creator: m.staff?.nodes?.[0]?.name?.full || '',
-  genres: Array.isArray(m.genres) ? m.genres.slice(0, 5) : [],
-  coverUrl: m.coverImage?.large || null,
-  sourceUrl: m.siteUrl || null,
-  review: cleanDesc
+  year,
+  creator,
+  genres: (item.genres || []).map((g) => g.name).slice(0, 4),
+  coverUrl: item.images?.jpg?.large_image_url || item.images?.jpg?.image_url || null,
+  sourceUrl: item.url || null,
+  review: (item.synopsis || '').trim()
 });
 ctx.log('Saved to Vault:', title);
 ctx.toast(\`Added “\${title}” to Vault\`);`,
   },
   {
     id: 'cmd_tvmaze_show',
-    name: 'TVMaze Show',
-    description: 'Fetches TV show cover, rating, genres, year, and summary into your Shows shelf.',
+    name: 'IMDb Movie / Show',
+    description: 'Fetches poster, cast/actors, and year from IMDb Suggestion JSON into Movies or Shows.',
     icon: 'Film',
     color: '#E56B52',
     placement: 'vault',
     enabled: true,
     order: 1,
-    code: `const query = await ctx.prompt('Show Title', 'Severance');
+    code: `const query = await ctx.prompt('Movie or Show Title', 'Inception');
 if (!query || !query.trim()) return;
 
-ctx.log('Searching TVMaze:', query);
+const q = query.trim();
+const first = (q[0] || 'x').toLowerCase().replace(/[^a-z0-9]/, 'x') || 'x';
+ctx.log('Searching IMDb suggestions:', q);
+
 const data = await ctx.fetchJSON(
-  'https://api.tvmaze.com/singlesearch/shows?q=' + encodeURIComponent(query.trim())
+  'https://v3.sg.media-imdb.com/suggestion/' + first + '/' + encodeURIComponent(q) + '.json'
 );
-if (!data || !data.name) {
-  ctx.toast('Show not found on TVMaze');
+const m = (data?.d || []).find((x) => x.l);
+if (!m) {
+  ctx.toast('No match found');
   return;
 }
 
-const summary = (data.summary || '').replace(/<[^>]+>/g, '').trim();
-const year = data.premiered ? parseInt(data.premiered.slice(0, 4), 10) : null;
+const isShow = m.qid === 'tvSeries' || m.qid === 'tvMiniSeries';
+const poster = m.i?.imageUrl ? m.i.imageUrl.replace(/\\._V1_.*?\\./, '._V1_UX480_.') : null;
 
 await ctx.addToVault({
-  title: data.name,
-  shelf: 'Shows',
+  title: m.l,
+  shelf: isShow ? 'Shows' : 'Movies',
   status: 'planned',
-  rating: data.rating?.average ?? null,
+  rating: null,
   progressCurrent: 0,
   progressTotal: null,
-  unit: 'Ep',
-  year: Number.isFinite(year) ? year : null,
-  creator: data.network?.name || data.webChannel?.name || '',
-  genres: Array.isArray(data.genres) ? data.genres : [],
-  coverUrl: data.image?.original || data.image?.medium || null,
-  sourceUrl: data.url || null,
-  review: summary
+  unit: isShow ? 'Ep' : 'Min',
+  year: m.y || null,
+  creator: m.s || '',
+  coverUrl: poster,
+  sourceUrl: m.id ? 'https://www.imdb.com/title/' + m.id + '/' : null,
+  review: ''
 });
-ctx.log('Added show:', data.name);
-ctx.toast(\`Added “\${data.name}” to Shows\`);`,
+ctx.log('Added from IMDb:', m.l);
+ctx.toast(\`Added “\${m.l}” to \${isShow ? 'Shows' : 'Movies'}\`);`,
   },
   {
     id: 'cmd_youtube_card',
     name: 'YouTube Note Card',
     description: 'Fetches video title & channel via oEmbed and inserts a heading + tap-to-play embed.',
-    icon: 'Youtube',
+    icon: 'Video',
     color: '#C68535',
     placement: 'editor',
     enabled: true,
@@ -128,39 +115,62 @@ let title = 'YouTube Video';
 let author = '';
 try {
   const oembed = await ctx.fetchJSON(
-    'https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(url.trim())
+    'https://www.youtube.com/oembed?url=' + encodeURIComponent(url.trim()) + '&format=json'
   );
-  if (oembed?.title) title = oembed.title;
-  if (oembed?.author_name) author = oembed.author_name;
+  title = oembed.title || title;
+  author = oembed.author_name || '';
 } catch (err) {
-  ctx.log('oEmbed fallback:', err?.message || err);
+  ctx.log('oEmbed skipped:', err?.message || err);
 }
 
-const metaLine = author ? \`**Channel:** \${author}\\n\\n\` : '';
-const snippet = \`\\n## \${title}\\n\${metaLine}\${url.trim()}\\n\`;
+const snippet = \`\\n## \${title}\\n\${author ? \`*Channel: \${author}*\\n\` : ''}\\n\${url.trim()}\\n\`;
 ctx.insertText(snippet);
-ctx.toast('Inserted YouTube card');`,
+ctx.log('Inserted YouTube card:', title);
+ctx.toast('Inserted YouTube note card');`,
   },
 ]
 
 export async function ensureDefaultCommandsSeeded(): Promise<void> {
   await db.open()
   const count = await db.commands.count()
-  if (count === 0) {
-    const now = Date.now()
-    await db.commands.bulkPut(
-      STARTER_COMMANDS.map((c) => ({ ...c, createdAt: now, updatedAt: now }))
-    )
-  }
+  if (count > 0) return
+  const now = Date.now()
+  await db.commands.bulkPut(
+    STARTER_COMMANDS.map((c) => ({ ...c, createdAt: now, updatedAt: now }))
+  )
 }
 
 export const COMMAND_HELPER_SNIPPETS: { label: string; snippet: string }[] = [
-  { label: 'ctx.prompt', snippet: `const val = await ctx.prompt('Title', '');\n` },
-  { label: 'ctx.fetch', snippet: `const res = await ctx.fetch('https://example.com');\n` },
-  { label: 'ctx.fetchHTML', snippet: `const { doc, status } = await ctx.fetchHTML('https://example.com');\nconst title = doc.querySelector('title')?.textContent;\n` },
-  { label: 'ctx.fetchJSON', snippet: `const data = await ctx.fetchJSON('https://api.example.com/data');\nctx.log(data);\n` },
-  { label: 'ctx.addToVault', snippet: `await ctx.addToVault({\n  title: '',\n  shelf: 'Movies',\n  status: 'planned',\n  rating: null,\n  coverUrl: null,\n  review: ''\n});\n` },
-  { label: 'ctx.insertText', snippet: `ctx.insertText('\\n## Heading\\n');\n` },
-  { label: 'ctx.saveImage', snippet: `const mediaRef = await ctx.saveImage('https://example.com/img.jpg');\n` },
-  { label: 'ctx.toast', snippet: `ctx.toast('Done!');\n` },
+  {
+    label: 'ctx.prompt',
+    snippet: `const val = await ctx.prompt('Enter value', '');\n`,
+  },
+  {
+    label: 'ctx.fetch',
+    snippet: `const res = await ctx.fetch('https://example.com');\nctx.log(res.status);\n`,
+  },
+  {
+    label: 'ctx.fetchHTML',
+    snippet: `const { doc } = await ctx.fetchHTML('https://example.com');\nconst title = doc.querySelector('h1')?.textContent?.trim();\nctx.log(title);\n`,
+  },
+  {
+    label: 'ctx.fetchJSON',
+    snippet: `const data = await ctx.fetchJSON('https://api.example.com/item');\nctx.log(data);\n`,
+  },
+  {
+    label: 'ctx.addToVault',
+    snippet: `await ctx.addToVault({\n  title: 'Title',\n  shelf: 'Movies',\n  status: 'planned',\n  year: 2025,\n  creator: 'Director / Cast',\n  coverUrl: null\n});\n`,
+  },
+  {
+    label: 'ctx.insertText',
+    snippet: `ctx.insertText('\\n## Section\\n- Item\\n');\n`,
+  },
+  {
+    label: 'ctx.saveImage',
+    snippet: `const mediaRef = await ctx.saveImage('https://example.com/cover.jpg');\nctx.insertText(\`![cover](\${mediaRef})\`);\n`,
+  },
+  {
+    label: 'ctx.toast',
+    snippet: `ctx.toast('Done!');\n`,
+  },
 ]

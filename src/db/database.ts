@@ -89,6 +89,9 @@ export interface Folder {
   order: number
 }
 
+export type HighlightColorId = 'amber' | 'sage' | 'coral' | 'sky' | 'lavender' | 'sand'
+export type ReadingWidthId = 'compact' | 'book' | 'wide'
+
 export interface Note {
   id: string
   title: string
@@ -99,8 +102,21 @@ export interface Note {
   archived: boolean
   deletedAt: number | null
   locked: boolean
+  manuscriptMode?: boolean
+  bookIndent?: boolean
+  dropCap?: boolean
+  readingWidth?: ReadingWidthId
+  wordGoal?: number | null
   createdAt: number
   updatedAt: number
+}
+
+export interface NoteSnapshot {
+  id: string
+  noteId: string
+  title: string
+  body: string
+  createdAt: number
 }
 
 export interface TaskItem {
@@ -225,6 +241,8 @@ export interface AppSettings {
   gdriveKeepLatest5?: boolean
   gdriveLastBackupAt?: number
   gdriveLastDataHash?: string
+  fluidBoost?: boolean
+  lastHighlightColor?: HighlightColorId
   viewMode: 'list' | 'grid'
   hasSeeded: boolean
 }
@@ -252,6 +270,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   gdriveKeepLatest5: true,
   gdriveLastBackupAt: undefined,
   gdriveLastDataHash: '',
+  fluidBoost: false,
+  lastHighlightColor: 'amber',
   viewMode: 'list',
   hasSeeded: true,
 }
@@ -266,6 +286,7 @@ class TarzDatabase extends Dexie {
   vaultItems!: Table<VaultItem, string>
   media!: Table<MediaRecord, string>
   commands!: Table<CommandRecord, string>
+  snapshots!: Table<NoteSnapshot, string>
 
   constructor() {
     super('tarz_notes_db')
@@ -309,6 +330,18 @@ class TarzDatabase extends Dexie {
       vaultItems: 'id, shelfId, status, rating, year, updatedAt, createdAt, *tags',
       media: 'id, mime, createdAt',
       commands: 'id, placement, enabled, order, createdAt, updatedAt',
+    })
+    this.version(6).stores({
+      notes: 'id, folderId, pinned, archived, deletedAt, createdAt, updatedAt, *tags',
+      folders: 'id, name, order, createdAt',
+      tasks: 'id, completed, dueDate, order, createdAt',
+      settings: 'id',
+      plugins: 'id, isBuiltIn, enabled, createdAt, updatedAt',
+      shelves: 'id, name, order, createdAt',
+      vaultItems: 'id, shelfId, status, rating, year, updatedAt, createdAt, *tags',
+      media: 'id, mime, createdAt',
+      commands: 'id, placement, enabled, order, createdAt, updatedAt',
+      snapshots: 'id, noteId, createdAt',
     })
   }
 }
@@ -796,4 +829,55 @@ export async function cleanUnusedMedia(): Promise<{ removed: number; freedBytes:
   const freedBytes = unused.reduce((acc, m) => acc + (m.size || m.blob.size || 0), 0)
   await db.media.bulkDelete(unused.map((m) => m.id))
   return { removed: unused.length, freedBytes }
+}
+
+const MAX_SNAPSHOTS_PER_NOTE = 8
+const SNAPSHOT_MIN_INTERVAL_MS = 2 * 60 * 1000 // 2 minutes
+const SNAPSHOT_MIN_DELTA_CHARS = 80
+
+export async function getNoteSnapshots(noteId: string): Promise<NoteSnapshot[]> {
+  const rows = await db.snapshots.where('noteId').equals(noteId).toArray()
+  return rows.sort((a, b) => b.createdAt - a.createdAt)
+}
+
+export async function saveNoteSnapshotIfNeeded(
+  noteId: string,
+  title: string,
+  body: string,
+  force = false
+): Promise<boolean> {
+  if (!title.trim() && !body.trim()) return false
+  const existing = await getNoteSnapshots(noteId)
+  const latest = existing[0]
+  const now = Date.now()
+
+  if (!force && latest) {
+    if (latest.title === title && latest.body === body) return false
+    const elapsed = now - latest.createdAt
+    const delta = Math.abs(body.length - latest.body.length)
+    if (elapsed < SNAPSHOT_MIN_INTERVAL_MS && delta < SNAPSHOT_MIN_DELTA_CHARS) {
+      return false
+    }
+  }
+
+  await db.snapshots.put({
+    id: createId('snp'),
+    noteId,
+    title,
+    body,
+    createdAt: now,
+  })
+
+  if (existing.length + 1 > MAX_SNAPSHOTS_PER_NOTE) {
+    const stale = existing.slice(MAX_SNAPSHOTS_PER_NOTE - 1)
+    await db.snapshots.bulkDelete(stale.map((s) => s.id))
+  }
+  return true
+}
+
+export async function deleteNoteSnapshots(noteId: string): Promise<void> {
+  const rows = await db.snapshots.where('noteId').equals(noteId).toArray()
+  if (rows.length > 0) {
+    await db.snapshots.bulkDelete(rows.map((r) => r.id))
+  }
 }

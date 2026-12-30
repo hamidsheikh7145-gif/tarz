@@ -3,15 +3,18 @@ import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlignJustify,
   AlignLeft,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   Clock,
   Copy,
   Download,
   FolderInput,
+  History,
   ListTree,
   MoveVertical,
   Puzzle,
+  Search,
   Type,
 } from 'lucide-react'
 import {
@@ -19,6 +22,8 @@ import {
   THEME_META,
   type AppSettings,
   type FontId,
+  type Note,
+  type ReadingWidthId,
   type ThemeId,
 } from '../db/database'
 import { getReadingStats } from '../lib/dates'
@@ -35,8 +40,13 @@ interface ReaderSettingsSheetProps {
   onClose: () => void
   settings: AppSettings
   noteBody: string
+  note?: Note
+  onUpdateNote?: (changes: Partial<Note>) => void
   onUpdateSettings: (changes: Partial<AppSettings>) => void
   onExportMarkdown: () => void
+  onExportEpub?: () => void
+  onOpenFindReplace?: () => void
+  onOpenHistory?: () => void
   onDuplicate: () => void
   onOpenMoveFolder: () => void
   onJumpToLine?: (line: number) => void
@@ -45,14 +55,24 @@ interface ReaderSettingsSheetProps {
 
 const THEME_IDS: ThemeId[] = ['porcelain', 'warm-paper', 'soft-dark', 'pure-ink']
 const FONT_IDS: FontId[] = ['plus-jakarta', 'newsreader', 'lora', 'jetbrains']
+const READING_WIDTH_OPTIONS: { id: ReadingWidthId; label: string }[] = [
+  { id: 'compact', label: 'Compact' },
+  { id: 'book', label: 'Book' },
+  { id: 'wide', label: 'Wide' },
+]
 
 export function ReaderSettingsSheet({
   open,
   onClose,
   settings,
   noteBody,
+  note,
+  onUpdateNote,
   onUpdateSettings,
   onExportMarkdown,
+  onExportEpub,
+  onOpenFindReplace,
+  onOpenHistory,
   onDuplicate,
   onOpenMoveFolder,
   onJumpToLine,
@@ -340,6 +360,175 @@ export function ReaderSettingsSheet({
                       </button>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {/* Tools: Find & Replace, Export EPUB, Version History */}
+              {(onOpenFindReplace || onExportEpub || onOpenHistory) && (
+                <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                  {onOpenFindReplace && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(6, settings.haptics)
+                        handleClose()
+                        setTimeout(() => onOpenFindReplace(), 160)
+                      }}
+                      className="flex h-[48px] w-full items-center justify-between gap-3 px-4 cursor-pointer active:bg-[var(--bg-recessed)]"
+                    >
+                      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <Search className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                        <span className="truncate text-[13.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                          Find & Replace
+                        </span>
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-tertiary)' }} />
+                    </button>
+                  )}
+                  {onExportEpub && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(6, settings.haptics)
+                        handleClose()
+                        setTimeout(() => onExportEpub(), 160)
+                      }}
+                      className="flex h-[48px] w-full items-center justify-between gap-3 px-4 cursor-pointer active:bg-[var(--bg-recessed)]"
+                    >
+                      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <BookOpen className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-coral)' }} />
+                        <span className="truncate text-[13.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                          Export as EPUB (.epub)
+                        </span>
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-tertiary)' }} />
+                    </button>
+                  )}
+                  {onOpenHistory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(6, settings.haptics)
+                        handleClose()
+                        setTimeout(() => onOpenHistory(), 160)
+                      }}
+                      className="flex h-[48px] w-full items-center justify-between gap-3 px-4 cursor-pointer active:bg-[var(--bg-recessed)]"
+                    >
+                      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <History className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                        <span className="truncate text-[13.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                          Version History
+                        </span>
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-tertiary)' }} />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Per-Note Manuscript & Book Formatting */}
+              {note && onUpdateNote && (
+                <div className="tarz-card overflow-hidden">
+                  <div
+                    className="flex items-center justify-between gap-3 px-4 py-2 border-b"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                        Manuscript Mode
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                        Book layout for this note
+                      </div>
+                    </div>
+                    <TactileToggle
+                      checked={Boolean(note.manuscriptMode)}
+                      onChange={(v) => onUpdateNote({ manuscriptMode: v })}
+                      label="Toggle manuscript mode"
+                      haptics={settings.haptics}
+                    />
+                  </div>
+
+                  {note.manuscriptMode && (
+                    <div className="divide-y divide-[var(--border-hairline)]">
+                      <div className="flex items-center justify-between gap-3 px-4 py-1.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13px] font-medium" style={{ color: 'var(--ink-primary)' }}>
+                            First-Line Indent
+                          </div>
+                          <div className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
+                            1.75em indent after headings
+                          </div>
+                        </div>
+                        <TactileToggle
+                          checked={Boolean(note.bookIndent)}
+                          onChange={(v) => onUpdateNote({ bookIndent: v })}
+                          label="Toggle first-line indent"
+                          haptics={settings.haptics}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 px-4 py-1.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13px] font-medium" style={{ color: 'var(--ink-primary)' }}>
+                            Drop Cap
+                          </div>
+                          <div className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
+                            Large serif chapter opener
+                          </div>
+                        </div>
+                        <TactileToggle
+                          checked={Boolean(note.dropCap)}
+                          onChange={(v) => onUpdateNote({ dropCap: v })}
+                          label="Toggle drop cap"
+                          haptics={settings.haptics}
+                        />
+                      </div>
+
+                      <div className="flex flex-col gap-1.5 px-4 py-2.5">
+                        <span className="text-[11.5px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                          Reading Width
+                        </span>
+                        <SegmentedControl
+                          groupId="reader-manuscript-width"
+                          ariaLabel="Reading width"
+                          size="sm"
+                          options={READING_WIDTH_OPTIONS}
+                          value={note.readingWidth ?? 'book'}
+                          haptics={settings.haptics}
+                          onChange={(w) => onUpdateNote({ readingWidth: w })}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13px] font-medium" style={{ color: 'var(--ink-primary)' }}>
+                            Chapter Word Goal
+                          </div>
+                          <div className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
+                            Hairline progress bar at top
+                          </div>
+                        </div>
+                        <input
+                          type="number"
+                          min={0}
+                          max={50000}
+                          step={100}
+                          value={note.wordGoal ?? ''}
+                          placeholder="e.g. 1500"
+                          onChange={(e) => {
+                            const raw = e.target.value.trim()
+                            onUpdateNote({ wordGoal: raw ? Math.max(0, parseInt(raw, 10) || 0) : null })
+                          }}
+                          className="h-[34px] w-[96px] shrink-0 rounded-[10px] px-2.5 text-right text-[13px] tabular-nums outline-none"
+                          style={{
+                            backgroundColor: 'var(--bg-recessed)',
+                            color: 'var(--ink-primary)',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

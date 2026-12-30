@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
+  BookOpen,
   CheckSquare,
   ChevronLeft,
   FolderClosed,
@@ -18,12 +19,14 @@ import {
   type Folder,
   type Note,
 } from '../db/database'
+import { exportEpubBook } from '../lib/epub'
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 import { NoteCard } from '../components/NoteCard'
 import { BulkActionDock } from '../components/BulkActionDock'
 import { SpringSheet } from '../components/SpringSheet'
 import { ConfirmSheet } from '../components/ConfirmSheet'
+import { RenameSheet } from '../components/RenameSheet'
 
 interface FoldersViewProps {
   notes: Note[]
@@ -31,6 +34,7 @@ interface FoldersViewProps {
   settings: AppSettings
   onOpenNote: (id: string) => void
   onPinToggle: (note: Note) => void
+  onRenameNote: (noteId: string, title: string) => void
   onCreateFolder: (name: string, color: string) => Promise<void>
   onUpdateFolder: (id: string, changes: Partial<Folder>) => Promise<void>
   onDeleteFolder: (id: string) => Promise<void>
@@ -42,6 +46,7 @@ interface FoldersViewProps {
   onBulkDelete: (ids: string[]) => void
   onSelectModeChange?: (active: boolean) => void
   onOpenTrash: () => void
+  onToast?: (msg: string) => void
 }
 
 export function FoldersView({
@@ -50,6 +55,7 @@ export function FoldersView({
   settings,
   onOpenNote,
   onPinToggle,
+  onRenameNote,
   onCreateFolder,
   onUpdateFolder,
   onDeleteFolder,
@@ -61,6 +67,7 @@ export function FoldersView({
   onBulkDelete,
   onSelectModeChange,
   onOpenTrash,
+  onToast,
 }: FoldersViewProps) {
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null)
   const [selectedTag, setSelectedTag] = useState<string | null>(null)
@@ -70,6 +77,9 @@ export function FoldersView({
   const [folderColor, setFolderColor] = useState<string>(FOLDER_COLORS[0].hex)
   const [confirmDelete, setConfirmDelete] = useState<Folder | null>(null)
   const [actionNote, setActionNote] = useState<Note | null>(null)
+  const [renameNote, setRenameNote] = useState<Note | null>(null)
+  const [renameFolder, setRenameFolder] = useState<Folder | null>(null)
+  const [exportingEpub, setExportingEpub] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false)
@@ -229,6 +239,40 @@ export function FoldersView({
             )}
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {activeFolder && filteredNotes.length > 0 && (
+                <button
+                  type="button"
+                  disabled={exportingEpub}
+                  aria-label="Export folder as EPUB"
+                  title="Export as EPUB"
+                  onClick={async () => {
+                    if (exportingEpub) return
+                    setExportingEpub(true)
+                    try {
+                      const ordered = [...filteredNotes].sort((a, b) => a.createdAt - b.createdAt)
+                      await exportEpubBook({
+                        bookTitle: activeFolder.name,
+                        notes: ordered,
+                      })
+                      triggerHaptic(8, settings.haptics)
+                      onToast?.(`Exported “${activeFolder.name}.epub”`)
+                    } catch (err) {
+                      onToast?.(err instanceof Error ? err.message : 'EPUB export failed')
+                    } finally {
+                      setExportingEpub(false)
+                    }
+                  }}
+                  className="flex h-[38px] w-[38px] items-center justify-center rounded-full cursor-pointer disabled:opacity-40"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--ink-primary)',
+                    boxShadow: 'var(--shadow-card)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <BookOpen className="h-4 w-4" strokeWidth={2} />
+                </button>
+              )}
               {inDetail && filteredNotes.length > 0 && (
                 <button
                   type="button"
@@ -358,6 +402,11 @@ export function FoldersView({
                       onClick={() => {
                         triggerHaptic(5, settings.haptics)
                         setSelectedFolderId(folder.id)
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        triggerHaptic(10, settings.haptics)
+                        setRenameFolder(folder)
                       }}
                       role="button"
                       tabIndex={0}
@@ -590,6 +639,19 @@ export function FoldersView({
               <button
                 type="button"
                 onClick={() => {
+                  const t = actionNote
+                  setActionNote(null)
+                  setTimeout(() => setRenameNote(t), 140)
+                }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <Pencil className="h-4 w-4" />
+                Rename note
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   onPinToggle(actionNote)
                   setActionNote(null)
                 }}
@@ -714,6 +776,32 @@ export function FoldersView({
           />
         )}
       </AnimatePresence>
+
+      <RenameSheet
+        open={renameNote !== null}
+        title="Rename note"
+        initialValue={renameNote?.title ?? ''}
+        placeholder="Untitled note"
+        onSave={(nextTitle) => {
+          if (renameNote) onRenameNote(renameNote.id, nextTitle)
+          setRenameNote(null)
+        }}
+        onClose={() => setRenameNote(null)}
+      />
+
+      <RenameSheet
+        open={renameFolder !== null}
+        title="Rename folder"
+        initialValue={renameFolder?.name ?? ''}
+        placeholder="Folder name"
+        onSave={(nextName) => {
+          if (renameFolder && nextName.trim()) {
+            void onUpdateFolder(renameFolder.id, { name: nextName.trim() })
+          }
+          setRenameFolder(null)
+        }}
+        onClose={() => setRenameFolder(null)}
+      />
     </div>
   )
 }

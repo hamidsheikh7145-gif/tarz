@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { motion } from 'framer-motion'
+import { AnimatePresence, motion } from 'framer-motion'
 import {
   Bold,
   CheckSquare,
@@ -8,6 +8,8 @@ import {
   Heading2,
   Highlighter,
   Image as ImageIcon,
+  IndentDecrease,
+  IndentIncrease,
   Italic,
   LayoutTemplate,
   List,
@@ -16,8 +18,9 @@ import {
   Sparkles,
   Undo2,
   Video,
+  X,
 } from 'lucide-react'
-import type { CommandRecord } from '../db/database'
+import type { CommandRecord, HighlightColorId } from '../db/database'
 import { getCommandIcon } from '../lib/commandIcons'
 import type { RegisteredToolbarButton } from '../plugins/types'
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
@@ -30,14 +33,27 @@ export type FormatAction =
   | 'highlight'
   | 'task'
   | 'bullet'
+  | 'indent'
+  | 'outdent'
   | 'code'
   | 'image'
   | 'youtube'
   | 'undo'
   | 'redo'
 
+const HIGHLIGHT_SWATCHES: { id: HighlightColorId; label: string; dot: string }[] = [
+  { id: 'amber', label: 'Amber', dot: '#E8C94F' },
+  { id: 'sage', label: 'Sage', dot: '#6CB886' },
+  { id: 'coral', label: 'Coral', dot: '#F0836B' },
+  { id: 'sky', label: 'Sky', dot: '#6AA8E4' },
+  { id: 'lavender', label: 'Lavender', dot: '#A98BE0' },
+  { id: 'sand', label: 'Sand', dot: '#C9AD82' },
+]
+
 interface FormattingStripProps {
   onAction: (action: FormatAction) => void
+  lastHighlightColor?: HighlightColorId
+  onSelectHighlight?: (color: HighlightColorId | 'clear') => void
   canUndo: boolean
   canRedo: boolean
   pluginButtons?: RegisteredToolbarButton[]
@@ -66,6 +82,8 @@ function renderPluginIcon(name: string) {
  */
 export function FormattingStrip({
   onAction,
+  lastHighlightColor = 'amber',
+  onSelectHighlight,
   canUndo,
   canRedo,
   pluginButtons = [],
@@ -75,6 +93,7 @@ export function FormattingStrip({
   haptics = true,
 }: FormattingStripProps) {
   const [bottomOffset, setBottomOffset] = useState(0)
+  const [hlOpen, setHlOpen] = useState(false)
 
   useEffect(() => {
     const vv = window.visualViewport
@@ -92,14 +111,28 @@ export function FormattingStrip({
     }
   }, [])
 
+  const activeSwatch =
+    HIGHLIGHT_SWATCHES.find((s) => s.id === lastHighlightColor) ?? HIGHLIGHT_SWATCHES[0]
+
   const items: { id: FormatAction; label: string; icon: React.ReactNode; disabled?: boolean }[] = [
     { id: 'heading', label: 'Heading', icon: <Heading2 className="h-[17px] w-[17px]" strokeWidth={2} /> },
     { id: 'bold', label: 'Bold', icon: <Bold className="h-[17px] w-[17px]" strokeWidth={2.2} /> },
     { id: 'italic', label: 'Italic', icon: <Italic className="h-[17px] w-[17px]" strokeWidth={2} /> },
     {
       id: 'highlight',
-      label: 'Highlight',
-      icon: <Highlighter className="h-[17px] w-[17px]" strokeWidth={1.9} />,
+      label: 'Highlight color',
+      icon: (
+        <span className="relative inline-flex items-center justify-center">
+          <Highlighter className="h-[17px] w-[17px]" strokeWidth={1.9} />
+          <span
+            className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full"
+            style={{
+              backgroundColor: activeSwatch.dot,
+              boxShadow: '0 0 0 1.5px var(--bg-surface)',
+            }}
+          />
+        </span>
+      ),
     },
     {
       id: 'task',
@@ -107,6 +140,8 @@ export function FormattingStrip({
       icon: <CheckSquare className="h-[17px] w-[17px]" strokeWidth={1.9} />,
     },
     { id: 'bullet', label: 'Bullet', icon: <List className="h-[17px] w-[17px]" strokeWidth={2} /> },
+    { id: 'indent', label: 'Indent', icon: <IndentIncrease className="h-[17px] w-[17px]" strokeWidth={1.9} /> },
+    { id: 'outdent', label: 'Outdent', icon: <IndentDecrease className="h-[17px] w-[17px]" strokeWidth={1.9} /> },
     { id: 'code', label: 'Code', icon: <Code className="h-[17px] w-[17px]" strokeWidth={2} /> },
     { id: 'image', label: 'Image', icon: <ImageIcon className="h-[17px] w-[17px]" strokeWidth={1.9} /> },
     { id: 'youtube', label: 'YouTube', icon: <Video className="h-[17px] w-[17px]" strokeWidth={1.9} /> },
@@ -124,16 +159,77 @@ export function FormattingStrip({
     },
   ]
 
+  const baseBottom =
+    bottomOffset > 0
+      ? `${bottomOffset + 6}px`
+      : 'calc(10px + env(safe-area-inset-bottom))'
+
   return (
     <div
-      className="fixed left-0 right-0 z-30 flex justify-center px-3 transition-[bottom] duration-150 ease-out"
-      style={{
-        bottom:
-          bottomOffset > 0
-            ? `${bottomOffset + 6}px`
-            : 'calc(10px + env(safe-area-inset-bottom))',
-      }}
+      className="fixed left-0 right-0 z-30 flex flex-col items-center gap-2 px-3 transition-[bottom] duration-150 ease-out"
+      style={{ bottom: baseBottom }}
     >
+      {/* Compact spring Highlight Color Swatch Popover */}
+      <AnimatePresence>
+        {hlOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: 8, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 6, scale: 0.94 }}
+            transition={SPRINGS.toast}
+            className="tarz-dock inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5"
+            style={{ border: '1px solid var(--border-hairline)' }}
+          >
+            {HIGHLIGHT_SWATCHES.map((swatch) => {
+              const active = swatch.id === lastHighlightColor
+              return (
+                <motion.button
+                  key={swatch.id}
+                  type="button"
+                  aria-label={`Highlight ${swatch.label}`}
+                  whileTap={{ scale: 0.88 }}
+                  transition={SPRINGS.tap}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    triggerHaptic(6, haptics)
+                    setHlOpen(false)
+                    if (onSelectHighlight) onSelectHighlight(swatch.id)
+                    else onAction('highlight')
+                  }}
+                  className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full cursor-pointer"
+                  style={{
+                    border: active ? '2px solid var(--ink-primary)' : '2px solid transparent',
+                  }}
+                >
+                  <span
+                    className="h-[22px] w-[22px] rounded-full"
+                    style={{ backgroundColor: swatch.dot }}
+                  />
+                </motion.button>
+              )
+            })}
+            <span className="mx-0.5 h-4 w-px" style={{ backgroundColor: 'var(--border-strong)' }} />
+            <motion.button
+              type="button"
+              aria-label="Clear highlight"
+              title="Clear highlight"
+              whileTap={{ scale: 0.88 }}
+              transition={SPRINGS.tap}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                triggerHaptic(5, haptics)
+                setHlOpen(false)
+                onSelectHighlight?.('clear')
+              }}
+              className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full cursor-pointer"
+              style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-secondary)' }}
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={2.2} />
+            </motion.button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <div
         className="tarz-dock flex h-[48px] w-full max-w-[420px] items-center gap-0.5 overflow-x-auto no-scrollbar rounded-full px-1.5"
         style={{ border: '1px solid var(--border-hairline)' }}
@@ -147,15 +243,22 @@ export function FormattingStrip({
             whileTap={{ scale: TAP_SCALE.button }}
             transition={SPRINGS.tap}
             onMouseDown={(e) => {
-              // Keep CM6 selection / focus intact
               e.preventDefault()
             }}
             onClick={() => {
               triggerHaptic(5, haptics)
+              if (item.id === 'highlight' && onSelectHighlight) {
+                setHlOpen((v) => !v)
+                return
+              }
+              setHlOpen(false)
               onAction(item.id)
             }}
             className="flex h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-full cursor-pointer disabled:opacity-30"
-            style={{ color: 'var(--ink-primary)' }}
+            style={{
+              color: 'var(--ink-primary)',
+              backgroundColor: item.id === 'highlight' && hlOpen ? 'var(--bg-recessed)' : 'transparent',
+            }}
           >
             {item.icon}
           </motion.button>

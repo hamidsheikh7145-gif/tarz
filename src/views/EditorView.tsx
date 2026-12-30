@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import type { Extension } from '@codemirror/state'
 import {
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
   Clock,
   FileText,
   FolderClosed,
@@ -21,10 +23,14 @@ import {
 } from 'lucide-react'
 import {
   FONT_META,
+  getNoteSnapshots,
+  saveNoteSnapshotIfNeeded,
   type AppSettings,
   type CommandRecord,
   type Folder,
+  type HighlightColorId,
   type Note,
+  type NoteSnapshot,
   type PluginRecord,
   type VaultItem,
 } from '../db/database'
@@ -34,6 +40,7 @@ import type { RegisteredToolbarButton } from '../plugins/types'
 import { getReadingStats } from '../lib/dates'
 import { compressAndSaveImage, fetchAndSaveImageUrl } from '../lib/media'
 import { parseYouTubeUrl } from '../lib/youtube'
+import { exportEpubBook } from '../lib/epub'
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 import { exportSingleNoteMarkdown } from '../lib/backup'
@@ -47,6 +54,7 @@ import {
 import { FormattingStrip, type FormatAction } from '../components/FormattingStrip'
 import { ReaderSettingsSheet } from '../components/ReaderSettingsSheet'
 import { SpringSheet } from '../components/SpringSheet'
+import { ConfirmSheet } from '../components/ConfirmSheet'
 import { ImageLightbox, type LightboxTarget } from '../components/ImageLightbox'
 import { IconButton, SegmentedControl } from '../components/ui'
 
@@ -113,6 +121,14 @@ export function EditorView({
   const [tagInputOpen, setTagInputOpen] = useState(false)
   const [newTag, setNewTag] = useState('')
   const [scrolled, setScrolled] = useState(false)
+  const [findOpen, setFindOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [replaceQuery, setReplaceQuery] = useState('')
+  const [findIdx, setFindIdx] = useState(0)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [snapshots, setSnapshots] = useState<NoteSnapshot[]>([])
+  const [selectedSnapshot, setSelectedSnapshot] = useState<NoteSnapshot | null>(null)
+  const [confirmRestoreSnap, setConfirmRestoreSnap] = useState<NoteSnapshot | null>(null)
 
   const titleRef = useRef<HTMLTextAreaElement>(null)
   const editorRef = useRef<TarzCodeEditorHandle>(null)
@@ -171,6 +187,7 @@ export function EditorView({
       title: latestRef.current.title,
       body: latestRef.current.body,
     })
+    void saveNoteSnapshotIfNeeded(note.id, latestRef.current.title, latestRef.current.body)
     pluginManager.emitEvent('note:save', {
       ...note,
       title: latestRef.current.title,
@@ -448,6 +465,80 @@ export function EditorView({
       minute: '2-digit',
     })
 
+  const findMatches = useMemo(() => {
+    if (!findOpen || !findQuery) return []
+    const needle = findQuery.toLowerCase()
+    const hay = body.toLowerCase()
+    const list: { from: number; to: number }[] = []
+    let idx = 0
+    while ((idx = hay.indexOf(needle, idx)) !== -1) {
+      list.push({ from: idx, to: idx + needle.length })
+      idx += Math.max(1, needle.length)
+      if (list.length >= 500) break
+    }
+    return list
+  }, [findOpen, findQuery, body])
+
+  const clampedFindIdx = findMatches.length > 0 ? Math.min(findIdx, findMatches.length - 1) : 0
+
+  const jumpFind = (delta: 1 | -1) => {
+    if (findMatches.length === 0) return
+    const next = (clampedFindIdx + delta + findMatches.length) % findMatches.length
+    setFindIdx(next)
+    const m = findMatches[next]
+    editorRef.current?.selectRange(m.from, m.to)
+  }
+
+  const handleReplaceCurrent = () => {
+    if (findMatches.length === 0 || mode === 'read') return
+    const m = findMatches[clampedFindIdx]
+    editorRef.current?.replaceRange(m.from, m.to, replaceQuery)
+  }
+
+  const handleReplaceAll = () => {
+    if (!findQuery || mode === 'read') return
+    const count = editorRef.current?.replaceAllMatches(findQuery, replaceQuery) ?? 0
+    if (count > 0) {
+      triggerHaptic(7, settings.haptics)
+      onToast(`Replaced ${count} match${count === 1 ? '' : 'es'}`)
+      setFindIdx(0)
+    } else {
+      onToast('No matches to replace')
+    }
+  }
+
+  const handleSelectHighlight = (color: HighlightColorId | 'clear') => {
+    if (color !== 'clear') {
+      onUpdateSettings({ lastHighlightColor: color })
+    }
+    editorRef.current?.applyHighlight(color)
+  }
+
+  const handleOpenHistory = async () => {
+    const list = await getNoteSnapshots(note.id)
+    setSnapshots(list)
+    setSelectedSnapshot(list[0] ?? null)
+    setHistoryOpen(true)
+  }
+
+  const handleExportEpub = async () => {
+    try {
+      await exportEpubBook({
+        bookTitle: title.trim() || 'Untitled Note',
+        notes: [{ ...note, title, body }],
+        bookIndent: Boolean(note.bookIndent),
+        dropCap: Boolean(note.dropCap),
+      })
+      triggerHaptic(8, settings.haptics)
+      onToast('Exported EPUB book')
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'EPUB export failed')
+    }
+  }
+
+  const chapterGoalTarget = note.wordGoal && note.wordGoal > 0 ? note.wordGoal : 0
+  const chapterGoalPct = chapterGoalTarget > 0 ? Math.min(100, Math.round((stats.words / chapterGoalTarget) * 100)) : 0
+
   return (
     <motion.div
       initial={{ opacity: 0, x: 18 }}
@@ -552,6 +643,130 @@ export function EditorView({
             </motion.button>
           </div>
         </header>
+
+        {/* Optional Chapter Word Goal Hairline Bar */}
+        {chapterGoalTarget > 0 && (
+          <div className="shrink-0 w-full px-4 pb-1" style={{ backgroundColor: 'var(--bg-surface)' }}>
+            <div className="flex items-center gap-2">
+              <div
+                className="h-[3px] flex-1 overflow-hidden rounded-full"
+                style={{ backgroundColor: 'var(--bg-recessed)' }}
+              >
+                <div
+                  className="h-full rounded-full transition-all duration-200"
+                  style={{
+                    width: `${chapterGoalPct}%`,
+                    backgroundColor: chapterGoalPct >= 100 ? 'var(--success)' : 'var(--accent-coral)',
+                  }}
+                />
+              </div>
+              <span
+                className="shrink-0 text-[10.5px] font-semibold tabular-nums"
+                style={{ color: chapterGoalPct >= 100 ? 'var(--success)' : 'var(--ink-tertiary)' }}
+              >
+                {stats.words}/{chapterGoalTarget}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Compact In-Note Find & Replace Bar */}
+        <AnimatePresence initial={false}>
+          {findOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="shrink-0 overflow-hidden border-b"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-hairline)',
+              }}
+            >
+              <div className="flex flex-col gap-1.5 px-3.5 py-2">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    autoFocus
+                    type="text"
+                    value={findQuery}
+                    onChange={(e) => {
+                      setFindQuery(e.target.value)
+                      setFindIdx(0)
+                    }}
+                    placeholder="Find in note..."
+                    className="h-[34px] min-w-0 flex-1 rounded-[10px] px-2.5 text-[13px] outline-none"
+                    style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
+                  />
+                  <span
+                    className="shrink-0 text-[11px] font-semibold tabular-nums px-1"
+                    style={{ color: 'var(--ink-tertiary)' }}
+                  >
+                    {findMatches.length > 0 ? `${clampedFindIdx + 1}/${findMatches.length}` : '0/0'}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Previous match"
+                    onClick={() => jumpFind(-1)}
+                    className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full cursor-pointer"
+                    style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
+                  >
+                    <ChevronUp className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next match"
+                    onClick={() => jumpFind(1)}
+                    className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full cursor-pointer"
+                    style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
+                  >
+                    <ChevronDown className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Close find bar"
+                    onClick={() => setFindOpen(false)}
+                    className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full cursor-pointer"
+                    style={{ color: 'var(--ink-secondary)' }}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {mode !== 'read' && (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={replaceQuery}
+                      onChange={(e) => setReplaceQuery(e.target.value)}
+                      placeholder="Replace with..."
+                      className="h-[34px] min-w-0 flex-1 rounded-[10px] px-2.5 text-[13px] outline-none"
+                      style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
+                    />
+                    <button
+                      type="button"
+                      disabled={findMatches.length === 0}
+                      onClick={handleReplaceCurrent}
+                      className="h-[32px] shrink-0 rounded-full px-2.5 text-[11.5px] font-semibold cursor-pointer disabled:opacity-40"
+                      style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
+                    >
+                      Replace
+                    </button>
+                    <button
+                      type="button"
+                      disabled={findMatches.length === 0}
+                      onClick={handleReplaceAll}
+                      className="h-[32px] shrink-0 rounded-full px-2.5 text-[11.5px] font-semibold cursor-pointer disabled:opacity-40"
+                      style={{ backgroundColor: 'var(--ink-primary)', color: 'var(--ink-inverse)' }}
+                    >
+                      All
+                    </button>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Scrollable breathing canvas */}
         <motion.div
@@ -711,6 +926,10 @@ export function EditorView({
             value={body}
             mode={note.locked ? 'read' : mode}
             autoPair={settings.autoPairMarkdown}
+            manuscriptMode={Boolean(note.manuscriptMode)}
+            bookIndent={Boolean(note.bookIndent)}
+            dropCap={Boolean(note.dropCap)}
+            readingWidth={note.readingWidth ?? 'book'}
             pluginExtensions={pluginExtensions}
             style={editorCssVars}
             onChange={handleBodyChange}
@@ -836,9 +1055,12 @@ export function EditorView({
           !folderPickerOpen &&
           !templatesOpen &&
           !imageSheetOpen &&
-          !youtubeSheetOpen && (
+          !youtubeSheetOpen &&
+          !historyOpen && (
             <FormattingStrip
               onAction={handleFormatAction}
+              lastHighlightColor={settings.lastHighlightColor ?? 'amber'}
+              onSelectHighlight={handleSelectHighlight}
               canUndo={canUndo}
               canRedo={canRedo}
               pluginButtons={pluginToolbarButtons}
@@ -977,11 +1199,16 @@ export function EditorView({
         onClose={() => setAaOpen(false)}
         settings={settings}
         noteBody={body}
+        note={note}
+        onUpdateNote={(changes) => void onSaveNote(note.id, changes)}
         onUpdateSettings={onUpdateSettings}
         onExportMarkdown={() => {
           exportSingleNoteMarkdown({ ...note, title, body }, currentFolder?.name ?? null)
           onToast('Exported note as .md')
         }}
+        onExportEpub={() => void handleExportEpub()}
+        onOpenFindReplace={() => setFindOpen(true)}
+        onOpenHistory={() => void handleOpenHistory()}
         onDuplicate={() => onDuplicate(note.id)}
         onOpenMoveFolder={() => setFolderPickerOpen(true)}
         onJumpToLine={(line) => editorRef.current?.scrollToLine(line)}
@@ -1127,6 +1354,111 @@ export function EditorView({
 
       {/* Tap-to-zoom Image Lightbox */}
       <ImageLightbox target={lightboxTarget} onClose={() => setLightboxTarget(null)} />
+
+      {/* Version History Spring Sheet */}
+      <SpringSheet
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        ariaLabel="Version history"
+      >
+        <div className="flex flex-col gap-3 pb-2">
+          <div className="flex items-center justify-between px-1">
+            <h3 className="text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+              Version History
+            </h3>
+            <span className="text-[11.5px] font-medium tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
+              Last {snapshots.length}/8
+            </span>
+          </div>
+
+          {snapshots.length === 0 ? (
+            <div className="tarz-card px-4 py-8 text-center">
+              <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+                No snapshots yet. Tarz saves automatic checkpoints quietly as you edit.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="tarz-card max-h-[180px] overflow-y-auto no-scrollbar divide-y divide-[var(--border-hairline)]">
+                {snapshots.map((snap) => {
+                  const active = selectedSnapshot?.id === snap.id
+                  const label = new Date(snap.createdAt).toLocaleString([], {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                  const words = snap.body.trim() ? snap.body.trim().split(/\s+/).length : 0
+                  return (
+                    <button
+                      key={snap.id}
+                      type="button"
+                      onClick={() => setSelectedSnapshot(snap)}
+                      className="flex h-[48px] w-full items-center justify-between gap-2 px-4 text-left cursor-pointer"
+                      style={{
+                        backgroundColor: active ? 'var(--bg-recessed)' : 'transparent',
+                      }}
+                    >
+                      <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium" style={{ color: 'var(--ink-primary)' }}>
+                        {label}
+                      </span>
+                      <span className="shrink-0 text-[11px] font-semibold tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
+                        {words}w
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {selectedSnapshot && (
+                <div className="flex flex-col gap-2">
+                  <div
+                    className="tarz-card max-h-[150px] overflow-y-auto p-3.5 text-[12.5px] leading-relaxed whitespace-pre-wrap"
+                    style={{ color: 'var(--ink-secondary)' }}
+                  >
+                    <div className="mb-1 text-[13.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                      {selectedSnapshot.title.trim() || 'Untitled note'}
+                    </div>
+                    {selectedSnapshot.body.slice(0, 600) || '(Empty body)'}
+                  </div>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: TAP_SCALE.button }}
+                    transition={SPRINGS.tap}
+                    onClick={() => setConfirmRestoreSnap(selectedSnapshot)}
+                    className="h-[46px] w-full rounded-full text-[14.5px] font-semibold cursor-pointer"
+                    style={{ backgroundColor: 'var(--ink-primary)', color: 'var(--ink-inverse)' }}
+                  >
+                    Restore This Version
+                  </motion.button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </SpringSheet>
+
+      <ConfirmSheet
+        open={confirmRestoreSnap !== null}
+        title="Restore this snapshot?"
+        description="Your current note title and body will be replaced with the selected snapshot."
+        confirmLabel="Restore"
+        onConfirm={() => {
+          if (confirmRestoreSnap) {
+            setTitle(confirmRestoreSnap.title)
+            setBody(confirmRestoreSnap.body)
+            void onSaveNote(note.id, {
+              title: confirmRestoreSnap.title,
+              body: confirmRestoreSnap.body,
+            })
+            setConfirmRestoreSnap(null)
+            setHistoryOpen(false)
+            triggerHaptic(8, settings.haptics)
+            onToast('Snapshot restored')
+          }
+        }}
+        onCancel={() => setConfirmRestoreSnap(null)}
+      />
     </motion.div>
   )
 }
