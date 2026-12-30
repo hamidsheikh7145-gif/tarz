@@ -1,11 +1,12 @@
 import { memo } from 'react'
 import { motion } from 'framer-motion'
-import { Check, CheckSquare, MoreHorizontal, Pin, Lock } from 'lucide-react'
+import { Check, Lock, MoreHorizontal } from 'lucide-react'
 import type { Folder, Note } from '../db/database'
 import { formatRelativeTime } from '../lib/dates'
 import { getChecklistProgress, stripMarkdownForPreview } from '../lib/markdown'
 import { useLongPress } from '../hooks/useLongPress'
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
+import { IconButton, TagChip } from './ui'
 
 interface NoteCardProps {
   note: Note
@@ -16,7 +17,7 @@ interface NoteCardProps {
   selected?: boolean
   haptics?: boolean
   onOpen: (id: string) => void
-  onPinToggle: (note: Note) => void
+  onPinToggle?: (note: Note) => void
   onMore: (note: Note) => void
   onToggleSelect?: (id: string) => void
 }
@@ -30,7 +31,6 @@ export const NoteCard = memo(function NoteCard({
   selected = false,
   haptics = true,
   onOpen,
-  onPinToggle,
   onMore,
   onToggleSelect,
 }: NoteCardProps) {
@@ -59,10 +59,14 @@ export const NoteCard = memo(function NoteCard({
     onOpen(note.id)
   }
 
+  // Max 2 unified TagChips on card (+N pill if more)
+  const visibleTags = note.tags.slice(0, 2)
+  const overflowTagCount = Math.max(0, note.tags.length - visibleTags.length)
+
   return (
     <motion.article
       layout="position"
-      initial={{ opacity: 0, y: 10, scale: 0.98 }}
+      initial={{ opacity: 0, y: 8, scale: 0.985 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.16 } }}
       whileTap={{ scale: TAP_SCALE.card }}
@@ -77,16 +81,16 @@ export const NoteCard = memo(function NoteCard({
           handleClick()
         }
       }}
-      className={`tarz-card relative flex flex-col justify-between cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-coral)] ${
-        compact ? 'px-3.5 py-3' : isGrid ? 'p-3.5 min-h-[146px]' : 'px-4 py-3.5'
+      className={`tarz-card relative flex w-full flex-col justify-between cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-coral)] ${
+        compact ? 'px-3.5 py-3' : isGrid ? 'p-3.5 min-h-[144px]' : 'px-4 py-3.5'
       }`}
       style={{
         boxShadow: selected ? '0 0 0 2px var(--ink-primary)' : undefined,
       }}
     >
-      <div>
+      <div className="min-w-0">
         <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0 flex-1 pt-0.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2 pt-1">
             {selectMode && (
               <span
                 className="flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full transition-colors"
@@ -101,13 +105,13 @@ export const NoteCard = memo(function NoteCard({
             )}
             {!selectMode && note.pinned && (
               <span
-                className="h-[7px] w-[7px] shrink-0 rounded-full"
+                className="h-[6px] w-[6px] shrink-0 rounded-full"
                 style={{ backgroundColor: 'var(--accent-coral)' }}
                 aria-label="Pinned"
               />
             )}
             <h3
-              className="selectable-text text-[15px] font-semibold leading-[1.32] tracking-[-0.012em] truncate"
+              className="selectable-text min-w-0 flex-1 truncate text-[15px] font-semibold leading-[1.32] tracking-[-0.012em]"
               style={{
                 color: note.title.trim() ? 'var(--ink-primary)' : 'var(--ink-tertiary)',
               }}
@@ -115,46 +119,33 @@ export const NoteCard = memo(function NoteCard({
               {displayTitle}
             </h3>
             {note.locked && (
-              <Lock className="h-3.5 w-3.5 shrink-0 opacity-60" style={{ color: 'var(--ink-secondary)' }} strokeWidth={2} />
+              <Lock
+                className="h-3.5 w-3.5 shrink-0 opacity-55"
+                style={{ color: 'var(--ink-secondary)' }}
+                strokeWidth={2}
+              />
             )}
           </div>
 
           {!isGrid && !selectMode && (
-            <div className="flex items-center -my-2 -mr-2 shrink-0">
-              <button
-                type="button"
-                aria-label={note.pinned ? 'Unpin note' : 'Pin note'}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onPinToggle(note)
-                }}
-                className="flex h-[36px] w-[34px] items-center justify-center rounded-full cursor-pointer transition-opacity active:scale-90"
-                style={{
-                  color: note.pinned ? 'var(--accent-coral)' : 'var(--ink-tertiary)',
-                  opacity: note.pinned ? 1 : 0.72,
-                }}
-              >
-                <Pin className="h-[15px] w-[15px]" strokeWidth={1.85} fill={note.pinned ? 'currentColor' : 'none'} />
-              </button>
-              <button
-                type="button"
-                aria-label="Note options"
+            <div className="-my-2 -mr-2 shrink-0">
+              <IconButton
+                ariaLabel="Note options"
+                variant="ghost"
                 onClick={(e) => {
                   e.stopPropagation()
                   onMore(note)
                 }}
-                className="flex h-[36px] w-[34px] items-center justify-center rounded-full cursor-pointer transition-opacity active:scale-90"
-                style={{ color: 'var(--ink-tertiary)' }}
               >
-                <MoreHorizontal className="h-[16px] w-[16px]" strokeWidth={1.9} />
-              </button>
+                <MoreHorizontal className="h-[17px] w-[17px]" strokeWidth={1.9} />
+              </IconButton>
             </div>
           )}
         </div>
 
         {!compact && preview && (
           <p
-            className={`selectable-text mt-1.5 text-[13.5px] leading-[1.48] ${
+            className={`selectable-text mt-1.5 text-[13.5px] leading-[1.48] break-words ${
               isGrid ? 'line-clamp-3' : 'line-clamp-2'
             }`}
             style={{ color: 'var(--ink-secondary)' }}
@@ -164,44 +155,34 @@ export const NoteCard = memo(function NoteCard({
         )}
       </div>
 
-      <div className={`flex flex-wrap items-center justify-between gap-2 ${compact ? 'mt-2' : 'mt-3'}`}>
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          {folder && (
-            <span
-              className="inline-flex items-center gap-1.5 rounded-full px-2 py-[3px] text-[11px] font-medium max-w-[110px] truncate"
-              style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-secondary)' }}
-            >
-              <span className="h-[6px] w-[6px] shrink-0 rounded-full" style={{ backgroundColor: folder.color }} />
-              <span className="truncate">{folder.name}</span>
-            </span>
-          )}
-
-          {progress.total > 0 && (
-            <span
-              className="inline-flex items-center gap-1 rounded-full px-2 py-[3px] text-[11px] font-semibold tabular-nums"
-              style={{
-                backgroundColor: progress.done === progress.total ? 'var(--success-soft)' : 'var(--accent-coral-soft)',
-                color: progress.done === progress.total ? 'var(--success)' : 'var(--accent-coral)',
-              }}
-            >
-              <CheckSquare className="h-3 w-3" strokeWidth={2.2} />
-              {progress.done}/{progress.total}
-            </span>
-          )}
-
+      {/* Unified calm footer: max 2 TagChips (+N) + subtle timestamp */}
+      <div className={`flex w-full items-center justify-between gap-2 ${compact ? 'mt-2' : 'mt-3'}`}>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           {!isGrid &&
-            note.tags.slice(0, 2).map((tag) => (
-              <span
-                key={tag}
-                className="inline-flex items-center rounded-full px-2 py-[3px] text-[11px] font-medium"
-                style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-secondary)' }}
-              >
-                #{tag}
-              </span>
+            visibleTags.map((tag) => (
+              <TagChip key={tag}>#{tag}</TagChip>
             ))}
+          {!isGrid && overflowTagCount > 0 && (
+            <TagChip>+{overflowTagCount}</TagChip>
+          )}
+          {progress.total > 0 && (
+            <TagChip
+              dotColor={progress.done === progress.total ? 'var(--success)' : 'var(--accent-coral)'}
+            >
+              {progress.done}/{progress.total}
+            </TagChip>
+          )}
+          {folder && visibleTags.length === 0 && !isGrid && (
+            <TagChip dotColor={folder.color} maxWidthClass="max-w-[116px]">
+              {folder.name}
+            </TagChip>
+          )}
         </div>
 
-        <span className="text-[11px] font-medium tabular-nums shrink-0" style={{ color: 'var(--ink-tertiary)' }}>
+        <span
+          className="shrink-0 text-[11px] font-medium tabular-nums"
+          style={{ color: 'var(--ink-tertiary)' }}
+        >
           {formatRelativeTime(note.updatedAt)}
         </span>
       </div>

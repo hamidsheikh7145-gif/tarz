@@ -172,10 +172,10 @@ export function GoogleDriveSection({
                 setSessionVersion((v) => v + 1)
                 onToast('Disconnected Google Drive')
               }}
-              className="inline-flex h-[34px] items-center gap-1 rounded-full px-3 text-[11.5px] font-semibold cursor-pointer"
+              className="inline-flex h-[36px] shrink-0 items-center gap-1 rounded-[14px] px-3 text-[11.5px] font-semibold cursor-pointer"
               style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-secondary)' }}
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut className="h-3.5 w-3.5 shrink-0" />
               Disconnect
             </button>
           ) : (
@@ -183,9 +183,9 @@ export function GoogleDriveSection({
               type="button"
               disabled={busy}
               onClick={() => void handleConnect(session.expired ? '' : 'consent')}
-              className="tarz-lime-pill inline-flex h-[34px] shrink-0 items-center gap-1 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+              className="tarz-lime-pill inline-flex h-[36px] shrink-0 items-center gap-1 rounded-[14px] px-3.5 text-[12px] font-semibold cursor-pointer disabled:opacity-50"
             >
-              {session.expired ? <RefreshCw className="h-3.5 w-3.5" /> : null}
+              {session.expired ? <RefreshCw className="h-3.5 w-3.5 shrink-0" /> : null}
               {session.expired ? 'Reconnect' : 'Connect'}
             </button>
           )}
@@ -193,13 +193,13 @@ export function GoogleDriveSection({
 
         {/* Client ID input */}
         <div className="flex flex-col gap-1.5">
-          <div className="flex gap-2">
+          <div className="flex w-full items-center gap-2">
             <input
               type="text"
               value={clientIdDraft}
               onChange={(e) => setClientIdDraft(e.target.value)}
-              placeholder="Google OAuth Client ID (.apps.googleusercontent.com)"
-              className="h-[38px] flex-1 rounded-[12px] px-3 text-[12px] outline-none"
+              placeholder="Google OAuth Client ID"
+              className="h-[40px] min-w-0 flex-1 rounded-[12px] px-3 text-[12.5px] outline-none"
               style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
             />
             <button
@@ -208,7 +208,7 @@ export function GoogleDriveSection({
                 onUpdateSettings({ gdriveClientId: clientIdDraft.trim() })
                 onToast('Saved OAuth Client ID')
               }}
-              className="h-[38px] rounded-full px-3 text-[11.5px] font-semibold cursor-pointer"
+              className="h-[40px] shrink-0 rounded-[14px] px-3.5 text-[12px] font-semibold cursor-pointer"
               style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
             >
               Save
@@ -292,10 +292,10 @@ export function GoogleDriveSection({
                 whileTap={{ scale: TAP_SCALE.button }}
                 transition={SPRINGS.tap}
                 onClick={() => void handleBackupNow()}
-                className="inline-flex h-[40px] items-center justify-center gap-1.5 rounded-full text-[12.5px] font-semibold cursor-pointer disabled:opacity-50"
+                className="inline-flex h-[42px] items-center justify-center gap-1.5 rounded-[14px] text-[12.5px] font-semibold cursor-pointer disabled:opacity-50"
                 style={{ backgroundColor: 'var(--ink-primary)', color: 'var(--ink-inverse)' }}
               >
-                <CloudUpload className="h-4 w-4" />
+                <CloudUpload className="h-4 w-4 shrink-0" />
                 Backup Now
               </motion.button>
               <motion.button
@@ -304,10 +304,10 @@ export function GoogleDriveSection({
                 whileTap={{ scale: TAP_SCALE.button }}
                 transition={SPRINGS.tap}
                 onClick={() => void handleOpenRestore()}
-                className="inline-flex h-[40px] items-center justify-center gap-1.5 rounded-full text-[12.5px] font-semibold cursor-pointer disabled:opacity-50"
+                className="inline-flex h-[42px] items-center justify-center gap-1.5 rounded-[14px] text-[12.5px] font-semibold cursor-pointer disabled:opacity-50"
                 style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
               >
-                <Download className="h-4 w-4" />
+                <Download className="h-4 w-4 shrink-0" />
                 Restore
               </motion.button>
             </div>
@@ -319,12 +319,12 @@ export function GoogleDriveSection({
           className="divide-y divide-[var(--border-hairline)] border-t pt-1"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          <div className="flex items-center justify-between py-1">
-            <div>
-              <div className="text-[13px] font-medium" style={{ color: 'var(--ink-primary)' }}>
+          <div className="flex w-full items-center justify-between gap-3 py-1.5">
+            <div className="min-w-0 flex-1">
+              <div className="text-[13.5px] font-medium" style={{ color: 'var(--ink-primary)' }}>
                 Keep Latest 5 Backups
               </div>
-              <div className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+              <div className="text-[11.5px]" style={{ color: 'var(--ink-secondary)' }}>
                 Auto-prunes older Tarz zips
               </div>
             </div>
@@ -335,12 +335,12 @@ export function GoogleDriveSection({
               haptics={settings.haptics}
             />
           </div>
-          <div className="flex items-center justify-between py-1">
-            <div>
-              <div className="text-[13px] font-medium" style={{ color: 'var(--ink-primary)' }}>
+          <div className="flex w-full items-center justify-between gap-3 py-1.5">
+            <div className="min-w-0 flex-1">
+              <div className="text-[13.5px] font-medium" style={{ color: 'var(--ink-primary)' }}>
                 Smart Auto-Backup
               </div>
-              <div className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+              <div className="text-[11.5px]" style={{ color: 'var(--ink-secondary)' }}>
                 Sync quietly when data changes
               </div>
             </div>

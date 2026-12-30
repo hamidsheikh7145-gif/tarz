@@ -94,7 +94,7 @@ export function FloatingDock({
         }}
         aria-label={item.label}
         aria-current={active ? 'page' : undefined}
-        className="relative flex h-[48px] flex-1 flex-col items-center justify-center rounded-full cursor-pointer focus:outline-none"
+        className="relative flex h-[48px] flex-1 items-center justify-center rounded-full cursor-pointer focus:outline-none"
       >
         {active && (
           <motion.span
@@ -107,14 +107,14 @@ export function FloatingDock({
         <Icon
           className="relative z-10 h-[20px] w-[20px] transition-colors"
           style={{ color: active ? 'var(--ink-primary)' : 'var(--ink-tertiary)' }}
-          strokeWidth={active ? 2.2 : 1.75}
+          strokeWidth={active ? 2.15 : 1.75}
           fill={active && item.id !== 'vault' && item.id !== 'settings' ? 'currentColor' : 'none'}
         />
         {active && (
           <motion.span
             layoutId="dock-active-dot"
             transition={SPRINGS.pill}
-            className="relative z-10 mt-0.5 h-[3px] w-[10px] rounded-full"
+            className="pointer-events-none absolute bottom-[5px] z-10 h-[3px] w-[10px] rounded-full"
             style={{ backgroundColor: 'var(--accent-coral)' }}
           />
         )}

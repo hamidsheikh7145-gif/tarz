@@ -49,7 +49,7 @@ import {
 import { getGDriveSession, uploadBackupToDrive } from './lib/gdrive'
 import { extractChecklistItems, toggleMarkdownCheckboxLine } from './lib/markdown'
 import { revokeAllMediaUrls } from './lib/media'
-import { SPRINGS } from './lib/motion'
+import { VIEW_TRANSITION } from './lib/motion'
 import { triggerHaptic } from './lib/haptics'
 import { ensureBuiltInPluginsSeeded, pluginManager } from './plugins/manager'
 import { FloatingDock, type DockTab } from './components/FloatingDock'
@@ -90,7 +90,6 @@ export function App() {
   const [showPluginsInSettings, setShowPluginsInSettings] = useState(false)
   const [showCommandsInSettings, setShowCommandsInSettings] = useState(false)
   const [multiSelectActive, setMultiSelectActive] = useState(false)
-  const [scrolledDeep, setScrolledDeep] = useState(false)
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const [promptRequest, setPromptRequest] = useState<ActivePromptRequest | null>(null)
 
@@ -179,14 +178,6 @@ export function App() {
       void StatusBar.setStyle({ style: iconStyle }).catch(() => {})
     }
   }, [settings.theme, settings.uiScale])
-
-  useEffect(() => {
-    const onScroll = () => {
-      setScrolledDeep(window.scrollY > 180)
-    }
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
-  }, [])
 
   // Android Back gesture / hash sync
   const overlayStateRef = useRef({
@@ -642,19 +633,13 @@ export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className="relative mx-auto min-h-[100dvh] w-full max-w-[440px]"
+        className="relative mx-auto min-h-[100dvh] w-full max-w-[440px] overflow-x-clip"
         style={{ backgroundColor: 'var(--bg-canvas)' }}
       >
         <main>
           <AnimatePresence mode="wait" initial={false}>
             {activeTab === 'home' && (
-              <motion.div
-                key="view-home"
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={SPRINGS.fade}
-              >
+              <motion.div key="view-home" {...VIEW_TRANSITION}>
                 <HomeView
                   notes={notes}
                   folders={folders}
@@ -699,19 +684,18 @@ export function App() {
                     setVaultInitialSubTab('todos')
                     handleTabChange('vault')
                   }}
+                  onOpenSearch={() => {
+                    window.history.pushState({ tarzOverlay: 'search' }, '')
+                    setSearchOpen(true)
+                  }}
+                  onOpenFoldersTab={() => handleTabChange('folders')}
                   onToast={(m) => showToast(m)}
                 />
               </motion.div>
             )}
 
             {activeTab === 'folders' && (
-              <motion.div
-                key="view-folders"
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={SPRINGS.fade}
-              >
+              <motion.div key="view-folders" {...VIEW_TRANSITION}>
                 <FoldersView
                   notes={notes}
                   folders={folders}
@@ -749,13 +733,7 @@ export function App() {
             )}
 
             {activeTab === 'vault' && (
-              <motion.div
-                key={`view-vault-${vaultInitialSubTab}`}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={SPRINGS.fade}
-              >
+              <motion.div key={`view-vault-${vaultInitialSubTab}`} {...VIEW_TRANSITION}>
                 <Suspense fallback={<ViewFallback />}>
                   <VaultView
                     notes={notes}
@@ -810,10 +788,7 @@ export function App() {
             {activeTab === 'settings' && (
               <motion.div
                 key={`view-settings-${showTrashInSettings ? 'trash' : showPluginsInSettings ? 'plugins' : showCommandsInSettings ? 'commands' : 'main'}`}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={SPRINGS.fade}
+                {...VIEW_TRANSITION}
               >
                 <Suspense fallback={<ViewFallback />}>
                   <SettingsView
@@ -876,7 +851,7 @@ export function App() {
               window.history.pushState({ tarzOverlay: 'search' }, '')
               setSearchOpen(true)
             }}
-            showSearchBar={activeTab === 'home' && !scrolledDeep}
+            showSearchBar={false}
             haptics={settings.haptics}
           />
         )}

@@ -48,6 +48,7 @@ import { FormattingStrip, type FormatAction } from '../components/FormattingStri
 import { ReaderSettingsSheet } from '../components/ReaderSettingsSheet'
 import { SpringSheet } from '../components/SpringSheet'
 import { ImageLightbox, type LightboxTarget } from '../components/ImageLightbox'
+import { IconButton, SegmentedControl } from '../components/ui'
 
 interface EditorViewProps {
   note: Note
@@ -499,20 +500,13 @@ export function EditorView({
             </span>
           </div>
 
-          <div className="flex items-center gap-1">
-            <motion.button
-              type="button"
-              whileTap={{ scale: TAP_SCALE.button }}
-              transition={SPRINGS.tap}
-              aria-label={note.pinned ? 'Unpin note' : 'Pin note'}
+          <div className="flex shrink-0 items-center gap-0.5">
+            <IconButton
+              ariaLabel={note.pinned ? 'Unpin note' : 'Pin note'}
+              variant={note.pinned ? 'coral' : 'ghost'}
               onClick={() => {
                 triggerHaptic(7, settings.haptics)
                 void onSaveNote(note.id, { pinned: !note.pinned })
-              }}
-              className="flex h-[38px] w-[38px] items-center justify-center rounded-full cursor-pointer"
-              style={{
-                color: note.pinned ? 'var(--accent-coral)' : 'var(--ink-secondary)',
-                backgroundColor: note.pinned ? 'var(--accent-coral-soft)' : 'transparent',
               }}
             >
               <Pin
@@ -520,23 +514,16 @@ export function EditorView({
                 strokeWidth={1.9}
                 fill={note.pinned ? 'currentColor' : 'none'}
               />
-            </motion.button>
+            </IconButton>
 
-            <motion.button
-              type="button"
-              whileTap={{ scale: TAP_SCALE.button }}
-              transition={SPRINGS.tap}
-              aria-label={note.locked ? 'Unlock note for editing' : 'Lock note in read mode'}
+            <IconButton
+              ariaLabel={note.locked ? 'Unlock note for editing' : 'Lock note in read mode'}
+              variant={note.locked ? 'recessed' : 'ghost'}
               onClick={() => {
                 triggerHaptic(7, settings.haptics)
                 const nextLocked = !note.locked
                 void onSaveNote(note.id, { locked: nextLocked })
                 setMode(nextLocked ? 'read' : 'live')
-              }}
-              className="flex h-[38px] w-[38px] items-center justify-center rounded-full cursor-pointer"
-              style={{
-                color: note.locked ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-                backgroundColor: note.locked ? 'var(--bg-recessed)' : 'transparent',
               }}
             >
               {note.locked ? (
@@ -544,18 +531,18 @@ export function EditorView({
               ) : (
                 <Unlock className="h-[16px] w-[16px]" strokeWidth={1.9} />
               )}
-            </motion.button>
+            </IconButton>
 
             <motion.button
               type="button"
-              whileTap={{ scale: TAP_SCALE.pill }}
+              whileTap={{ scale: 0.96 }}
               transition={SPRINGS.tap}
               aria-label="Open reader and appearance settings"
               onClick={() => {
                 triggerHaptic(6, settings.haptics)
                 setAaOpen(true)
               }}
-              className="ml-0.5 inline-flex h-[36px] items-center justify-center rounded-full px-3 text-[13.5px] font-bold tracking-[-0.02em] cursor-pointer"
+              className="ml-1 inline-flex h-[40px] shrink-0 items-center justify-center rounded-full px-3 text-[13.5px] font-bold tracking-[-0.02em] cursor-pointer"
               style={{
                 backgroundColor: 'var(--bg-recessed)',
                 color: 'var(--ink-primary)',
@@ -568,55 +555,32 @@ export function EditorView({
 
         {/* Scrollable breathing canvas */}
         <motion.div
-          animate={{ scale: aaOpen || folderPickerOpen || templatesOpen || imageSheetOpen ? 0.97 : 1 }}
+          animate={{ scale: aaOpen || folderPickerOpen || templatesOpen || imageSheetOpen || youtubeSheetOpen ? 0.97 : 1 }}
           transition={SPRINGS.sheet}
           onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 10)}
           className="flex-1 overflow-y-auto no-scrollbar px-5 pt-3 pb-[156px]"
           style={{ transformOrigin: 'top center' }}
         >
-          {/* Live / Source / Read sliding pill toggle */}
-          <div className="flex items-center justify-between gap-2 mb-4">
-            <div
-              className="relative inline-flex rounded-full p-1"
-              style={{
-                backgroundColor: 'var(--bg-recessed)',
-                border: '1px solid var(--border-hairline)',
-              }}
-            >
-              {(['live', 'source', 'read'] as const).map((m) => {
-                const active = mode === m
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    disabled={m !== 'read' && note.locked}
-                    onClick={() => {
-                      triggerHaptic(5, settings.haptics)
-                      setMode(m)
-                    }}
-                    className="relative h-[30px] rounded-full px-3 text-[12px] font-semibold cursor-pointer disabled:opacity-35"
-                    style={{ color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)' }}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="editor-mode-pill"
-                        transition={SPRINGS.pill}
-                        className="absolute inset-0 rounded-full"
-                        style={{
-                          backgroundColor: 'var(--bg-surface)',
-                          boxShadow: 'var(--shadow-thumb)',
-                        }}
-                      />
-                    )}
-                    <span className="relative z-10 capitalize">{m}</span>
-                  </button>
-                )
-              })}
-            </div>
+          {/* Live / Source / Read unified SegmentedControl */}
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <SegmentedControl
+              groupId="editor-mode-segment"
+              ariaLabel="Editor mode"
+              size="sm"
+              fullWidth={false}
+              options={[
+                { id: 'live', label: 'Live', disabled: note.locked },
+                { id: 'source', label: 'Source', disabled: note.locked },
+                { id: 'read', label: 'Read' },
+              ]}
+              value={mode}
+              haptics={settings.haptics}
+              onChange={(m) => setMode(m)}
+            />
 
             {settings.showReadingStats && (
               <span
-                className="text-[11px] font-medium tabular-nums"
+                className="shrink-0 text-[11px] font-medium tabular-nums"
                 style={{ color: 'var(--ink-tertiary)' }}
               >
                 {stats.words}w · ~{stats.readMinutes}m

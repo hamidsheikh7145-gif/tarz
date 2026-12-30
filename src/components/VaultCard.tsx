@@ -5,16 +5,17 @@ import type { VaultItem, VaultStatus } from '../db/database'
 import { useMediaUrl } from '../lib/media'
 import { useLongPress } from '../hooks/useLongPress'
 import { SPRINGS, TAP_SCALE } from '../lib/motion'
+import { TagChip } from './ui'
 
 export const STATUS_META: Record<
   VaultStatus,
-  { label: string; bg: string; color: string }
+  { label: string; dot: string; color: string }
 > = {
-  active: { label: 'In Progress', bg: 'var(--accent-coral-soft)', color: 'var(--accent-coral)' },
-  completed: { label: 'Completed', bg: 'var(--success-soft)', color: 'var(--success)' },
-  planned: { label: 'Planned', bg: 'var(--bg-recessed)', color: 'var(--ink-secondary)' },
-  'on-hold': { label: 'On Hold', bg: 'rgba(201, 138, 58, 0.14)', color: '#B57424' },
-  dropped: { label: 'Dropped', bg: 'var(--danger-soft)', color: 'var(--danger)' },
+  active: { label: 'In Progress', dot: 'var(--accent-coral)', color: 'var(--accent-coral)' },
+  completed: { label: 'Completed', dot: 'var(--success)', color: 'var(--success)' },
+  planned: { label: 'Planned', dot: 'var(--ink-tertiary)', color: 'var(--ink-secondary)' },
+  'on-hold': { label: 'On Hold', dot: '#C98A3A', color: '#B57424' },
+  dropped: { label: 'Dropped', dot: 'var(--danger)', color: 'var(--danger)' },
 }
 
 export function getStatusLabel(status: VaultStatus, shelfName?: string): string {
@@ -113,7 +114,7 @@ export const VaultCard = memo(function VaultCard({
         {...handlers}
         role="button"
         tabIndex={0}
-        className="tarz-card relative flex items-center gap-3 p-2.5 cursor-pointer text-left"
+        className="tarz-card relative flex w-full items-center gap-3 p-2.5 cursor-pointer text-left"
         style={{
           borderRadius: '18px',
           boxShadow: selected ? '0 0 0 2px var(--ink-primary)' : undefined,
@@ -133,25 +134,20 @@ export const VaultCard = memo(function VaultCard({
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <h3 className="text-[14px] font-semibold truncate" style={{ color: 'var(--ink-primary)' }}>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="min-w-0 flex-1 truncate text-[14px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
               {item.title || 'Untitled'}
             </h3>
             {item.rating !== null && item.rating > 0 && (
-              <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-bold tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
-                <Star className="h-2.5 w-2.5" fill="#F6C85F" stroke="#F6C85F" />
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-semibold tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+                <Star className="h-2.5 w-2.5" fill="#E5B94E" stroke="#E5B94E" />
                 {item.rating.toFixed(1)}
               </span>
             )}
           </div>
-          <div className="mt-1 flex items-center gap-1.5">
-            <span
-              className="rounded-full px-2 py-[1px] text-[10px] font-semibold"
-              style={{ backgroundColor: statusInfo.bg, color: statusInfo.color }}
-            >
-              {statusLabel}
-            </span>
-            <span className="text-[11px] tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <TagChip dotColor={statusInfo.dot}>{statusLabel}</TagChip>
+            <span className="text-[11px] tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
               {progressText}
             </span>
           </div>
@@ -180,26 +176,26 @@ export const VaultCard = memo(function VaultCard({
             {selected && <Check className="h-3.5 w-3.5" strokeWidth={2.8} />}
           </span>
         ) : (
-          <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               disabled={!canDec}
               aria-label="Decrease progress"
               onClick={() => onStepProgress(item, -1)}
-              className="flex h-[28px] w-[26px] items-center justify-center rounded-full cursor-pointer disabled:opacity-30"
+              className="flex h-[32px] w-[30px] items-center justify-center rounded-full cursor-pointer disabled:opacity-30"
               style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
             >
-              <Minus className="h-3 w-3" strokeWidth={2.5} />
+              <Minus className="h-3 w-3" strokeWidth={2.4} />
             </button>
             <button
               type="button"
               disabled={!canInc}
               aria-label="Increase progress"
               onClick={() => onStepProgress(item, 1)}
-              className="flex h-[28px] w-[28px] items-center justify-center rounded-full cursor-pointer disabled:opacity-30"
+              className="flex h-[32px] w-[32px] items-center justify-center rounded-full cursor-pointer disabled:opacity-30"
               style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
             >
-              <Plus className="h-3 w-3" strokeWidth={2.5} />
+              <Plus className="h-3 w-3" strokeWidth={2.4} />
             </button>
           </div>
         )}
@@ -219,7 +215,7 @@ export const VaultCard = memo(function VaultCard({
       {...handlers}
       role="button"
       tabIndex={0}
-      className="tarz-card relative flex flex-col overflow-hidden cursor-pointer text-left"
+      className="tarz-card relative flex min-w-0 flex-col overflow-hidden cursor-pointer text-left"
       style={{
         borderRadius: '20px',
         boxShadow: selected ? '0 0 0 2.5px var(--ink-primary)' : undefined,
@@ -240,13 +236,13 @@ export const VaultCard = memo(function VaultCard({
             }}
           >
             <span
-              className="text-[10.5px] font-semibold uppercase tracking-[0.06em]"
+              className="text-[10.5px] font-semibold uppercase tracking-[0.06em] truncate"
               style={{ color: fallbackColor }}
             >
               {shelfName}
             </span>
             <div
-              className="line-clamp-4 text-[16px] font-semibold leading-[1.22] tracking-[-0.02em]"
+              className="line-clamp-4 text-[15px] font-semibold leading-[1.22] tracking-[-0.02em] break-words"
               style={{ color: 'var(--ink-primary)' }}
             >
               {item.title || 'Untitled'}
@@ -257,7 +253,6 @@ export const VaultCard = memo(function VaultCard({
           </div>
         )}
 
-        {/* Selection badge */}
         {selectMode && (
           <span
             className="absolute top-2 left-2 flex h-6 w-6 items-center justify-center rounded-full"
@@ -271,31 +266,25 @@ export const VaultCard = memo(function VaultCard({
           </span>
         )}
 
-        {/* Rating badge */}
         {item.rating !== null && item.rating > 0 && (
           <span
-            className="absolute top-2 right-2 inline-flex items-center gap-0.5 rounded-full px-2 py-[3px] text-[10.5px] font-bold tabular-nums"
+            className="absolute top-2 right-2 inline-flex items-center gap-0.5 rounded-full px-2 py-[3px] text-[10.5px] font-semibold tabular-nums"
             style={{ backgroundColor: 'rgba(23, 27, 42, 0.72)', color: '#FFFFFF' }}
           >
-            <Star className="h-2.5 w-2.5" fill="#F6C85F" stroke="#F6C85F" />
+            <Star className="h-2.5 w-2.5" fill="#E5B94E" stroke="#E5B94E" />
             {item.rating.toFixed(1).replace(/\.0$/, '')}
           </span>
         )}
       </div>
 
       {/* Info Footer */}
-      <div className="flex flex-1 flex-col justify-between gap-2 p-2.5">
+      <div className="flex min-w-0 flex-1 flex-col justify-between gap-2 p-2.5">
         <div className="min-w-0">
-          <h3 className="text-[13.5px] font-semibold leading-snug line-clamp-2" style={{ color: 'var(--ink-primary)' }}>
+          <h3 className="text-[13.5px] font-semibold leading-snug line-clamp-2 break-words" style={{ color: 'var(--ink-primary)' }}>
             {item.title || 'Untitled'}
           </h3>
-          <div className="mt-1 flex items-center gap-1.5">
-            <span
-              className="inline-flex items-center rounded-full px-2 py-[2px] text-[10px] font-semibold"
-              style={{ backgroundColor: statusInfo.bg, color: statusInfo.color }}
-            >
-              {statusLabel}
-            </span>
+          <div className="mt-1.5">
+            <TagChip dotColor={statusInfo.dot}>{statusLabel}</TagChip>
           </div>
           {pct !== null && (
             <div className="mt-2 h-[3px] w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bg-recessed)' }}>
@@ -312,8 +301,8 @@ export const VaultCard = memo(function VaultCard({
 
         {/* Direct - / +1 progress stepper pill */}
         {!selectMode && (
-          <div className="flex items-center justify-between gap-1 pt-0.5" onClick={(e) => e.stopPropagation()}>
-            <span className="text-[10.5px] font-medium tabular-nums truncate" style={{ color: 'var(--ink-secondary)' }}>
+          <div className="flex w-full items-center justify-between gap-1.5 pt-0.5" onClick={(e) => e.stopPropagation()}>
+            <span className="min-w-0 flex-1 truncate text-[11px] font-medium tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
               {progressText}
             </span>
             <div
@@ -325,17 +314,17 @@ export const VaultCard = memo(function VaultCard({
                 disabled={!canDec}
                 aria-label={`Decrement progress for ${item.title}`}
                 onClick={() => onStepProgress(item, -1)}
-                className="flex h-[22px] w-[20px] items-center justify-center rounded-full cursor-pointer disabled:opacity-30"
+                className="flex h-[24px] w-[22px] items-center justify-center rounded-full cursor-pointer disabled:opacity-30"
                 style={{ color: 'var(--ink-secondary)' }}
               >
-                <Minus className="h-2.5 w-2.5" strokeWidth={2.6} />
+                <Minus className="h-2.5 w-2.5" strokeWidth={2.5} />
               </button>
               <button
                 type="button"
                 disabled={!canInc}
                 aria-label={`Increment progress for ${item.title}`}
                 onClick={() => onStepProgress(item, 1)}
-                className="inline-flex h-[22px] items-center rounded-full px-1.5 text-[10px] font-bold cursor-pointer disabled:opacity-30"
+                className="inline-flex h-[24px] items-center rounded-full px-2 text-[10.5px] font-semibold cursor-pointer disabled:opacity-30"
                 style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--ink-primary)' }}
               >
                 +1

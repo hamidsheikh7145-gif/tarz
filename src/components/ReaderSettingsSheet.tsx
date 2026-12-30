@@ -28,6 +28,7 @@ import { triggerHaptic } from '../lib/haptics'
 import { SpringSheet } from './SpringSheet'
 import { VerticalSlider } from './VerticalSlider'
 import { TactileToggle } from './TactileToggle'
+import { SegmentedControl } from './ui'
 
 interface ReaderSettingsSheetProps {
   open: boolean
@@ -522,101 +523,52 @@ export function ReaderSettingsSheet({
               {/* Weight & Alignment segmented toggles */}
               <div className="grid grid-cols-2 gap-2.5">
                 <div
-                  className="flex flex-col gap-1.5 rounded-[18px] p-2.5"
+                  className="flex min-w-0 flex-col gap-1.5 rounded-[18px] p-2.5"
                   style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-hairline)' }}
                 >
                   <span className="px-1 text-[11px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
                     Font Weight
                   </span>
-                  <div
-                    className="relative flex rounded-full p-1"
-                    style={{ backgroundColor: 'var(--bg-recessed)' }}
-                  >
-                    {([400, 500] as const).map((w) => {
-                      const active = settings.fontWeight === w
-                      return (
-                        <button
-                          key={w}
-                          type="button"
-                          onClick={() => {
-                            triggerHaptic(5, settings.haptics)
-                            onUpdateSettings({ fontWeight: w })
-                          }}
-                          className="relative flex-1 h-[32px] rounded-full text-[12px] font-semibold cursor-pointer"
-                          style={{ color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)' }}
-                        >
-                          {active && (
-                            <motion.span
-                              layoutId="font-weight-pill"
-                              transition={SPRINGS.pill}
-                              className="absolute inset-0 rounded-full"
-                              style={{
-                                backgroundColor: 'var(--bg-surface)',
-                                boxShadow: 'var(--shadow-thumb)',
-                              }}
-                            />
-                          )}
-                          <span className="relative z-10">{w}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
+                  <SegmentedControl
+                    groupId="reader-font-weight"
+                    ariaLabel="Font weight"
+                    size="sm"
+                    options={[
+                      { id: 400, label: '400' },
+                      { id: 500, label: '500' },
+                    ]}
+                    value={settings.fontWeight}
+                    haptics={settings.haptics}
+                    onChange={(fontWeight) => onUpdateSettings({ fontWeight })}
+                  />
                 </div>
 
                 <div
-                  className="flex flex-col gap-1.5 rounded-[18px] p-2.5"
+                  className="flex min-w-0 flex-col gap-1.5 rounded-[18px] p-2.5"
                   style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-hairline)' }}
                 >
                   <span className="px-1 text-[11px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
                     Alignment
                   </span>
-                  <div
-                    className="relative flex rounded-full p-1"
-                    style={{ backgroundColor: 'var(--bg-recessed)' }}
-                  >
-                    {(
-                      [
-                        { id: 'left', icon: AlignLeft, label: 'Default align' },
-                        { id: 'justify', icon: AlignJustify, label: 'Justify align' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = settings.textAlign === opt.id
-                      const Icon = opt.icon
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-label={opt.label}
-                          onClick={() => {
-                            triggerHaptic(5, settings.haptics)
-                            onUpdateSettings({ textAlign: opt.id })
-                          }}
-                          className="relative flex flex-1 h-[32px] items-center justify-center rounded-full cursor-pointer"
-                          style={{ color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)' }}
-                        >
-                          {active && (
-                            <motion.span
-                              layoutId="text-align-pill"
-                              transition={SPRINGS.pill}
-                              className="absolute inset-0 rounded-full"
-                              style={{
-                                backgroundColor: 'var(--bg-surface)',
-                                boxShadow: 'var(--shadow-thumb)',
-                              }}
-                            />
-                          )}
-                          <Icon className="relative z-10 h-4 w-4" strokeWidth={2} />
-                        </button>
-                      )
-                    })}
-                  </div>
+                  <SegmentedControl
+                    groupId="reader-text-align"
+                    ariaLabel="Text alignment"
+                    size="sm"
+                    options={[
+                      { id: 'left', label: <AlignLeft className="h-4 w-4" strokeWidth={2} />, ariaLabel: 'Default align' },
+                      { id: 'justify', label: <AlignJustify className="h-4 w-4" strokeWidth={2} />, ariaLabel: 'Justify align' },
+                    ]}
+                    value={settings.textAlign}
+                    haptics={settings.haptics}
+                    onChange={(textAlign) => onUpdateSettings({ textAlign })}
+                  />
                 </div>
               </div>
 
               {/* TactileToggle switches */}
               <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                <div className="flex items-center justify-between px-4 py-1.5">
-                  <div>
+                <div className="flex w-full items-center justify-between gap-3 px-4 py-1.5">
+                  <div className="min-w-0 flex-1">
                     <div className="text-[14px] font-medium" style={{ color: 'var(--ink-primary)' }}>
                       Ligatures
                     </div>
@@ -631,8 +583,8 @@ export function ReaderSettingsSheet({
                     haptics={settings.haptics}
                   />
                 </div>
-                <div className="flex items-center justify-between px-4 py-1.5">
-                  <div>
+                <div className="flex w-full items-center justify-between gap-3 px-4 py-1.5">
+                  <div className="min-w-0 flex-1">
                     <div className="text-[14px] font-medium" style={{ color: 'var(--ink-primary)' }}>
                       Auto-pair Markdown
                     </div>
@@ -647,8 +599,8 @@ export function ReaderSettingsSheet({
                     haptics={settings.haptics}
                   />
                 </div>
-                <div className="flex items-center justify-between px-4 py-1.5">
-                  <div>
+                <div className="flex w-full items-center justify-between gap-3 px-4 py-1.5">
+                  <div className="min-w-0 flex-1">
                     <div className="text-[14px] font-medium" style={{ color: 'var(--ink-primary)' }}>
                       Show Reading Stats
                     </div>

@@ -6,10 +6,12 @@ import {
   FolderInput,
   LayoutGrid,
   List,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react'
@@ -27,7 +29,7 @@ import {
 import { COMMAND_ICON_NAMES, getCommandIcon } from '../lib/commandIcons'
 import { extractChecklistItems } from '../lib/markdown'
 import { toDateKey } from '../lib/dates'
-import { SPRINGS, TAP_SCALE } from '../lib/motion'
+import { SPRINGS, TAP_SCALE, VIEW_TRANSITION } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 import { AccordionSection } from '../components/AccordionSection'
 import { AnimatedCheckbox } from '../components/AnimatedCheckbox'
@@ -36,6 +38,7 @@ import { VaultDetailSheet } from '../components/VaultDetailSheet'
 import { BulkActionDock } from '../components/BulkActionDock'
 import { SpringSheet } from '../components/SpringSheet'
 import { ConfirmSheet } from '../components/ConfirmSheet'
+import { ActionButton, IconButton, SegmentedControl, TagChip } from '../components/ui'
 
 type SortKey = 'updated' | 'rating' | 'title' | 'year' | 'progress'
 
@@ -66,6 +69,11 @@ interface VaultViewProps {
   onToast: (msg: string) => void
 }
 
+const VAULT_TABS = [
+  { id: 'collections', label: 'Collections' },
+  { id: 'todos', label: "Todo's" },
+] as const
+
 const STATUS_FILTERS: { id: 'all' | VaultStatus; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'active', label: 'Active' },
@@ -73,6 +81,14 @@ const STATUS_FILTERS: { id: 'all' | VaultStatus; label: string }[] = [
   { id: 'planned', label: 'Planned' },
   { id: 'on-hold', label: 'Hold' },
   { id: 'dropped', label: 'Dropped' },
+]
+
+const SORT_OPTIONS: { id: SortKey; label: string }[] = [
+  { id: 'updated', label: 'Updated' },
+  { id: 'rating', label: 'Rating' },
+  { id: 'title', label: 'A–Z' },
+  { id: 'year', label: 'Year' },
+  { id: 'progress', label: '%' },
 ]
 
 export function VaultView({
@@ -108,6 +124,8 @@ export function VaultView({
   const [sortBy, setSortBy] = useState<SortKey>('updated')
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
   const [searchQuery, setSearchQuery] = useState('')
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false)
+  const [menuSheetOpen, setMenuSheetOpen] = useState(false)
   const [detailOpen, setDetailOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<VaultItem | null>(null)
   const [shelfSheetOpen, setShelfSheetOpen] = useState(false)
@@ -128,6 +146,9 @@ export function VaultView({
   const [openSection, setOpenSection] = useState(true)
   const [doneSection, setDoneSection] = useState(false)
   const todayKey = toDateKey(Date.now())
+
+  const hasActiveFilters =
+    statusFilter !== 'all' || tagFilter !== null || searchQuery.trim() !== '' || sortBy !== 'updated'
 
   const updateSelectMode = (next: boolean) => {
     setSelectMode(next)
@@ -156,7 +177,7 @@ export function VaultView({
     }
     return Array.from(counts.entries())
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
+      .slice(0, 12)
       .map(([t]) => t)
   }, [vaultItems])
 
@@ -248,20 +269,20 @@ export function VaultView({
     setShelfNameDraft('')
   }
 
+  const activeShelf = selectedShelfId !== 'all' ? shelves.find((s) => s.id === selectedShelfId) ?? null : null
   const effectiveDetailOpen = detailOpen || Boolean(linkedExternalItem)
   const effectiveDetailItem = linkedExternalItem ?? editingItem
 
   return (
-    <div className="flex flex-col px-4 pt-[calc(14px+env(safe-area-inset-top))] tarz-bottom-pad">
-      {/* Header or Multi-Select Top Bar */}
+    <div className="flex w-full flex-col px-4 pt-[calc(14px+env(safe-area-inset-top))] tarz-bottom-pad">
+      {/* Calm Header or Multi-Select Top Bar */}
       {selectMode && subTab === 'collections' ? (
-        <header className="mb-3.5 flex h-[40px] items-center justify-between px-0.5">
-          <div className="flex items-center gap-2">
-            <span className="text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+        <header className="mb-3.5 flex min-h-[44px] w-full items-center justify-between gap-2 px-0.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="truncate text-[16px] font-semibold tabular-nums" style={{ color: 'var(--ink-primary)' }}>
               {selectedIds.length} selected
             </span>
-            <button
-              type="button"
+            <TagChip
               onClick={() => {
                 if (selectedIds.length === filteredVault.length) {
                   setSelectedIds([])
@@ -269,151 +290,84 @@ export function VaultView({
                   setSelectedIds(filteredVault.map((v) => v.id))
                 }
               }}
-              className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold cursor-pointer"
-              style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-secondary)' }}
             >
-              {selectedIds.length === filteredVault.length ? 'Deselect All' : 'Select All'}
-            </button>
+              {selectedIds.length === filteredVault.length ? 'Clear' : 'All'}
+            </TagChip>
           </div>
-          <button
-            type="button"
-            onClick={() => updateSelectMode(false)}
-            className="h-[34px] rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer"
-            style={{ backgroundColor: 'var(--ink-primary)', color: 'var(--ink-inverse)' }}
-          >
+          <ActionButton variant="primary" size="sm" onClick={() => updateSelectMode(false)}>
             Done
-          </button>
+          </ActionButton>
         </header>
       ) : (
-        <header className="mb-3.5 flex items-center justify-between gap-2 px-0.5">
-          <h1 className="text-[22px] font-semibold tracking-[-0.025em] leading-none" style={{ color: 'var(--ink-primary)' }}>
+        <header className="mb-3.5 flex min-h-[44px] w-full items-center justify-between gap-2 px-0.5">
+          <h1 className="truncate text-[22px] font-semibold tracking-[-0.025em] leading-none" style={{ color: 'var(--ink-primary)' }}>
             Vault
           </h1>
 
           {subTab === 'collections' ? (
-            <div className="flex items-center gap-1.5">
-              {/* Quick-run Vault Command Icon Buttons */}
-              {vaultCommands.map((cmd) => {
-                const Icon = getCommandIcon(cmd.icon)
-                return (
-                  <motion.button
-                    key={cmd.id}
-                    type="button"
-                    whileTap={{ scale: TAP_SCALE.button }}
-                    transition={SPRINGS.tap}
-                    title={cmd.name}
-                    aria-label={cmd.name}
-                    onClick={() => onRunCommand(cmd)}
-                    className="flex h-[34px] w-[34px] items-center justify-center rounded-full cursor-pointer"
-                    style={{ backgroundColor: `${cmd.color}22`, color: cmd.color }}
-                  >
-                    <Icon className="h-4 w-4" strokeWidth={2} />
-                  </motion.button>
-                )
-              })}
-
-              <button
-                type="button"
-                aria-label="Toggle grid/list view"
-                onClick={() => setViewMode((m) => (m === 'grid' ? 'list' : 'grid'))}
-                className="flex h-[34px] w-[34px] items-center justify-center rounded-full cursor-pointer"
-                style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--ink-primary)', border: '1px solid var(--border-hairline)' }}
-              >
-                {viewMode === 'grid' ? <List className="h-4 w-4" /> : <LayoutGrid className="h-4 w-4" />}
-              </button>
-
-              {filteredVault.length > 0 && (
-                <button
-                  type="button"
-                  aria-label="Select multiple"
-                  onClick={() => updateSelectMode(true)}
-                  className="flex h-[34px] w-[34px] items-center justify-center rounded-full cursor-pointer"
-                  style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--ink-secondary)', border: '1px solid var(--border-hairline)' }}
-                >
-                  <CheckSquare className="h-4 w-4" />
-                </button>
-              )}
-
-              <motion.button
-                type="button"
-                whileTap={{ scale: TAP_SCALE.pill }}
-                transition={SPRINGS.tap}
+            <div className="flex shrink-0 items-center gap-1.5">
+              <IconButton
+                ariaLabel="Filter and sort Vault"
+                variant="surface"
+                badgeDot={hasActiveFilters}
                 onClick={() => {
+                  triggerHaptic(5, settings.haptics)
+                  setFilterSheetOpen(true)
+                }}
+              >
+                <SlidersHorizontal className="h-[17px] w-[17px]" strokeWidth={1.9} />
+              </IconButton>
+
+              <IconButton
+                ariaLabel="Vault options"
+                variant="surface"
+                onClick={() => {
+                  triggerHaptic(5, settings.haptics)
+                  setMenuSheetOpen(true)
+                }}
+              >
+                <MoreHorizontal className="h-[18px] w-[18px]" strokeWidth={1.9} />
+              </IconButton>
+
+              <IconButton
+                ariaLabel="Add Vault entry"
+                variant="lime"
+                onClick={() => {
+                  triggerHaptic(8, settings.haptics)
                   setEditingItem(null)
                   setDetailOpen(true)
                 }}
-                className="tarz-lime-pill inline-flex h-[34px] items-center gap-1 rounded-full px-3 text-[12px] font-semibold cursor-pointer"
               >
-                <Plus className="h-3.5 w-3.5" strokeWidth={2.4} />
-                Add
-              </motion.button>
+                <Plus className="h-[19px] w-[19px]" strokeWidth={2.3} />
+              </IconButton>
             </div>
           ) : (
-            <span
-              className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold tabular-nums"
-              style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-secondary)' }}
-            >
-              {totalOpen} open
-            </span>
+            <TagChip>{totalOpen} open</TagChip>
           )}
         </header>
       )}
 
-      {/* Segmented Toggle: Collections | Todo's */}
-      <div
-        role="tablist"
-        aria-label="Vault mode"
-        className="flex items-center rounded-full p-1"
-        style={{ backgroundColor: 'var(--bg-recessed)', border: '1px solid var(--border-hairline)' }}
-      >
-        {([{ id: 'collections', label: 'Collections' }, { id: 'todos', label: "Todo's" }] as const).map((tab) => {
-          const active = subTab === tab.id
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => {
-                triggerHaptic(5, settings.haptics)
-                setSubTab(tab.id)
-                if (tab.id !== 'collections') updateSelectMode(false)
-              }}
-              className="relative flex h-[36px] flex-1 items-center justify-center rounded-full text-[13px] font-semibold cursor-pointer"
-              style={{ color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)' }}
-            >
-              {active && (
-                <motion.span
-                  layoutId="vault-subtab-pill"
-                  transition={SPRINGS.pill}
-                  className="absolute inset-0 rounded-full"
-                  style={{ backgroundColor: 'var(--bg-surface)', boxShadow: 'var(--shadow-thumb)' }}
-                />
-              )}
-              <span className="relative z-10">{tab.label}</span>
-            </button>
-          )
-        })}
-      </div>
+      {/* ONE unified SegmentedControl: Collections | Todo's */}
+      <SegmentedControl
+        groupId="vault-subtab-segment"
+        ariaLabel="Vault mode"
+        options={VAULT_TABS}
+        value={subTab}
+        haptics={settings.haptics}
+        onChange={(next) => {
+          setSubTab(next)
+          if (next !== 'collections') updateSelectMode(false)
+        }}
+      />
 
       <AnimatePresence mode="wait" initial={false}>
         {subTab === 'collections' ? (
           <motion.div
             key="collections-mode"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={SPRINGS.fade}
-            className="mt-3 flex flex-col gap-2.5"
+            {...VIEW_TRANSITION}
+            className="mt-3.5 flex flex-col gap-3"
           >
-            {/* Compact Inline Stats Strip */}
-            <div className="flex items-center justify-between px-1 text-[11px] font-semibold tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
-              <span>{stats.total} Total</span>
-              <span style={{ color: 'var(--accent-coral)' }}>{stats.active} Active</span>
-              <span style={{ color: 'var(--success)' }}>{stats.completed} Completed</span>
-            </div>
-
-            {/* Shelf Pills with Icons + "+ Shelf" */}
+            {/* Single clean Shelf Pill Row */}
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               <button
                 type="button"
@@ -421,7 +375,7 @@ export function VaultView({
                   triggerHaptic(5, settings.haptics)
                   setSelectedShelfId('all')
                 }}
-                className="relative h-[32px] shrink-0 rounded-full px-3 text-[12px] font-semibold cursor-pointer"
+                className="relative h-[34px] shrink-0 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer"
                 style={{ color: selectedShelfId === 'all' ? 'var(--ink-inverse)' : 'var(--ink-secondary)' }}
               >
                 {selectedShelfId === 'all' && (
@@ -441,159 +395,63 @@ export function VaultView({
                       triggerHaptic(5, settings.haptics)
                       setSelectedShelfId(shelf.id)
                     }}
-                    className="relative inline-flex h-[32px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold cursor-pointer"
+                    className="relative inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer"
                     style={{ color: active ? 'var(--ink-inverse)' : 'var(--ink-secondary)' }}
                   >
                     {active && (
                       <motion.span layoutId="vault-shelf-pill" transition={SPRINGS.pill} className="absolute inset-0 rounded-full" style={{ backgroundColor: 'var(--ink-primary)' }} />
                     )}
-                    <Icon className="relative z-10 h-3 w-3" strokeWidth={2.1} />
-                    <span className="relative z-10">{shelf.name}</span>
+                    <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                    <span className="relative z-10 whitespace-nowrap">{shelf.name}</span>
                   </button>
                 )
               })}
 
               <button
                 type="button"
+                aria-label="Create shelf"
                 onClick={() => {
                   setEditingShelf(null)
                   setShelfNameDraft('')
                   setShelfIconDraft('Layers')
                   setShelfSheetOpen(true)
                 }}
-                className="inline-flex h-[32px] shrink-0 items-center gap-0.5 rounded-full px-2.5 text-[11.5px] font-semibold cursor-pointer"
+                className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full cursor-pointer"
                 style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--ink-secondary)', border: '1px dashed var(--border-strong)' }}
               >
-                <Plus className="h-3 w-3" />
-                Shelf
+                <Plus className="h-3.5 w-3.5" />
               </button>
             </div>
 
-            {/* Search + Sort Bar */}
-            <div className="flex items-center gap-2">
-              <div
-                className="flex h-[36px] flex-1 items-center gap-2 rounded-full px-3"
-                style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-hairline)' }}
-              >
-                <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ink-tertiary)' }} />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search vault..."
-                  className="w-full bg-transparent text-[13px] outline-none placeholder:text-[var(--ink-tertiary)]"
-                  style={{ color: 'var(--ink-primary)' }}
-                />
-                {searchQuery && (
-                  <button type="button" onClick={() => setSearchQuery('')} className="cursor-pointer" style={{ color: 'var(--ink-tertiary)' }}>
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <select
-                aria-label="Sort vault"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortKey)}
-                className="h-[36px] shrink-0 rounded-full px-3 text-[11.5px] font-semibold outline-none cursor-pointer"
-                style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--ink-primary)', border: '1px solid var(--border-hairline)' }}
-              >
-                <option value="updated">Updated</option>
-                <option value="rating">Rating</option>
-                <option value="title">Title</option>
-                <option value="year">Year</option>
-                <option value="progress">Progress %</option>
-              </select>
-            </div>
-
-            {/* Status chips + shelf rename/delete */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                {STATUS_FILTERS.map((sf) => {
-                  const active = statusFilter === sf.id
-                  return (
-                    <button
-                      key={sf.id}
-                      type="button"
-                      onClick={() => setStatusFilter(sf.id)}
-                      className="h-[25px] shrink-0 rounded-full px-2.5 text-[10.5px] font-semibold cursor-pointer"
-                      style={{
-                        backgroundColor: active
-                          ? sf.id === 'all'
-                            ? 'var(--accent-coral-soft)'
-                            : STATUS_META[sf.id].bg
-                          : 'var(--bg-recessed)',
-                        color: active
-                          ? sf.id === 'all'
-                            ? 'var(--accent-coral)'
-                            : STATUS_META[sf.id].color
-                          : 'var(--ink-secondary)',
-                      }}
-                    >
-                      {sf.label}
-                    </button>
-                  )
-                })}
-              </div>
-
-              {selectedShelfId !== 'all' && (
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    aria-label="Rename shelf"
-                    onClick={() => {
-                      const s = shelves.find((x) => x.id === selectedShelfId)
-                      if (s) {
-                        setEditingShelf(s)
-                        setShelfNameDraft(s.name)
-                        setShelfIconDraft(s.icon || 'Layers')
-                        setShelfSheetOpen(true)
-                      }
-                    }}
-                    className="flex h-[25px] w-[25px] items-center justify-center rounded-full cursor-pointer"
-                    style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-secondary)' }}
-                  >
-                    <Pencil className="h-3 w-3" />
-                  </button>
-                  {shelves.length > 1 && (
-                    <button
-                      type="button"
-                      aria-label="Delete shelf"
-                      onClick={() => {
-                        const s = shelves.find((x) => x.id === selectedShelfId)
-                        if (s) setConfirmDeleteShelf(s)
-                      }}
-                      className="flex h-[25px] w-[25px] items-center justify-center rounded-full cursor-pointer"
-                      style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--danger)' }}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
+            {/* Active filter indicator only when user actually applied a filter */}
+            {hasActiveFilters && (
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                  {statusFilter !== 'all' && (
+                    <TagChip dotColor={STATUS_META[statusFilter].dot}>
+                      {STATUS_FILTERS.find((f) => f.id === statusFilter)?.label}
+                    </TagChip>
+                  )}
+                  {tagFilter && <TagChip>#{tagFilter}</TagChip>}
+                  {searchQuery.trim() && <TagChip>“{searchQuery.trim()}”</TagChip>}
+                  {sortBy !== 'updated' && (
+                    <TagChip>Sort: {SORT_OPTIONS.find((s) => s.id === sortBy)?.label}</TagChip>
                   )}
                 </div>
-              )}
-            </div>
-
-            {/* Genre / Tag filter row */}
-            {allVaultTags.length > 0 && (
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                {allVaultTags.map((tag) => {
-                  const active = tagFilter === tag
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => setTagFilter(active ? null : tag)}
-                      className="h-[24px] shrink-0 rounded-full px-2.5 text-[10.5px] font-medium cursor-pointer"
-                      style={{
-                        backgroundColor: active ? 'var(--ink-primary)' : 'var(--bg-surface)',
-                        color: active ? 'var(--ink-inverse)' : 'var(--ink-secondary)',
-                        border: '1px solid var(--border-hairline)',
-                      }}
-                    >
-                      #{tag}
-                    </button>
-                  )
-                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter('all')
+                    setTagFilter(null)
+                    setSearchQuery('')
+                    setSortBy('updated')
+                  }}
+                  className="inline-flex h-[26px] shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold cursor-pointer"
+                  style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-secondary)' }}
+                >
+                  <X className="h-3 w-3" />
+                  Clear
+                </button>
               </div>
             )}
 
@@ -601,24 +459,39 @@ export function VaultView({
             {filteredVault.length === 0 ? (
               <div className="tarz-card mt-2 flex flex-col items-center px-6 py-10 text-center">
                 <h2 className="text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
-                  Your Vault is quiet
+                  {hasActiveFilters ? 'No matching entries' : 'Your Vault is quiet'}
                 </h2>
                 <p className="mt-1.5 max-w-[250px] text-[13px] leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
-                  Track movies, manga, shows, anime, and books with posters, screenshots, ratings, and -/+1 progress.
+                  {hasActiveFilters
+                    ? 'Try clearing your active filters or search query.'
+                    : 'Track movies, manga, shows, anime, and books with covers and progress.'}
                 </p>
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: TAP_SCALE.pill }}
-                  transition={SPRINGS.tap}
-                  onClick={() => {
-                    setEditingItem(null)
-                    setDetailOpen(true)
-                  }}
-                  className="tarz-lime-pill mt-4 inline-flex h-[42px] items-center gap-1.5 rounded-full px-5 text-[13.5px] font-semibold cursor-pointer"
-                >
-                  <Plus className="h-4 w-4" strokeWidth={2.3} />
-                  Add First Entry
-                </motion.button>
+                {hasActiveFilters ? (
+                  <ActionButton
+                    variant="recessed"
+                    className="mt-4"
+                    onClick={() => {
+                      setStatusFilter('all')
+                      setTagFilter(null)
+                      setSearchQuery('')
+                      setSortBy('updated')
+                    }}
+                  >
+                    Clear filters
+                  </ActionButton>
+                ) : (
+                  <ActionButton
+                    variant="lime"
+                    className="mt-4"
+                    onClick={() => {
+                      setEditingItem(null)
+                      setDetailOpen(true)
+                    }}
+                  >
+                    <Plus className="h-4 w-4" strokeWidth={2.3} />
+                    Add first entry
+                  </ActionButton>
+                )}
               </div>
             ) : (
               <div className={viewMode === 'grid' ? 'grid grid-cols-2 gap-2.5' : 'flex flex-col gap-2'}>
@@ -651,10 +524,7 @@ export function VaultView({
         ) : (
           <motion.div
             key="todos-mode"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={SPRINGS.fade}
+            {...VIEW_TRANSITION}
             className="mt-4 flex flex-col gap-3"
           >
             <form onSubmit={handleSubmitTask} className="tarz-hero-card flex h-[52px] items-center gap-2 pl-4 pr-1.5">
@@ -663,19 +533,17 @@ export function VaultView({
                 value={newTaskTitle}
                 onChange={(e) => setNewTaskTitle(e.target.value)}
                 placeholder="+ Add task..."
-                className="w-full bg-transparent text-[15.5px] outline-none placeholder:text-[var(--ink-tertiary)]"
+                className="min-w-0 flex-1 bg-transparent text-[15.5px] outline-none placeholder:text-[var(--ink-tertiary)]"
                 style={{ color: 'var(--ink-primary)' }}
               />
-              <motion.button
+              <IconButton
                 type="submit"
-                whileTap={{ scale: TAP_SCALE.button }}
-                transition={SPRINGS.tap}
+                variant="lime"
                 disabled={!newTaskTitle.trim()}
-                aria-label="Add task"
-                className="tarz-lime-pill flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full cursor-pointer disabled:opacity-40"
+                ariaLabel="Add task"
               >
                 <Plus className="h-[19px] w-[19px]" strokeWidth={2.4} />
-              </motion.button>
+              </IconButton>
             </form>
 
             <AccordionSection title="Today / Unplanned" count={totalOpen} open={openSection} onToggle={() => setOpenSection((v) => !v)} accentDot>
@@ -698,9 +566,9 @@ export function VaultView({
                         transition={SPRINGS.list}
                         className="flex items-start justify-between pl-1 pr-1"
                       >
-                        <div className="flex items-start min-w-0 flex-1">
+                        <div className="flex min-w-0 flex-1 items-start">
                           <AnimatedCheckbox checked={task.completed} haptics={settings.haptics} label={`Complete ${task.title}`} onChange={() => onToggleTask(task.id)} />
-                          <div className="selectable-text flex-1 min-w-0 py-[11px] pr-1 text-[15px] font-medium leading-[22px] break-words" style={{ color: 'var(--ink-primary)' }}>
+                          <div className="selectable-text min-w-0 flex-1 py-[11px] pr-1 text-[15px] font-medium leading-[22px] break-words" style={{ color: 'var(--ink-primary)' }}>
                             {task.title}
                           </div>
                         </div>
@@ -719,13 +587,13 @@ export function VaultView({
                         transition={SPRINGS.list}
                         className="flex items-start justify-between pl-1 pr-3"
                       >
-                        <div className="flex items-start min-w-0 flex-1">
+                        <div className="flex min-w-0 flex-1 items-start">
                           <AnimatedCheckbox checked={item.checked} haptics={settings.haptics} label={`Complete ${item.text}`} onChange={() => onToggleNoteChecklist(item.noteId, item.lineIndex)} />
                           <div className="min-w-0 flex-1 py-[11px]">
                             <div className="selectable-text text-[15px] font-medium leading-[22px] break-words" style={{ color: 'var(--ink-primary)' }}>
                               {item.text}
                             </div>
-                            <button type="button" onClick={() => onOpenNote(item.noteId)} className="mt-1 inline-flex items-center gap-1 text-[11.5px] leading-[16px] font-medium cursor-pointer" style={{ color: 'var(--ink-tertiary)' }}>
+                            <button type="button" onClick={() => onOpenNote(item.noteId)} className="mt-1 inline-flex max-w-full items-center gap-1 text-[11.5px] leading-[16px] font-medium cursor-pointer" style={{ color: 'var(--ink-tertiary)' }}>
                               <FileText className="h-3 w-3 shrink-0" />
                               <span className="truncate">{item.noteTitle}</span>
                             </button>
@@ -747,9 +615,9 @@ export function VaultView({
                 <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
                   {completedStandalone.map((task) => (
                     <div key={task.id} className="flex items-start justify-between pl-1 pr-1">
-                      <div className="flex items-start min-w-0 flex-1">
+                      <div className="flex min-w-0 flex-1 items-start">
                         <AnimatedCheckbox checked haptics={settings.haptics} label={`Reopen ${task.title}`} onChange={() => onToggleTask(task.id)} />
-                        <div className="flex-1 min-w-0 py-[11px] pr-1 text-[15px] leading-[22px] break-words opacity-52" style={{ color: 'var(--ink-secondary)', textDecoration: 'line-through', textDecorationThickness: '1.5px' }}>
+                        <div className="min-w-0 flex-1 py-[11px] pr-1 text-[15px] leading-[22px] break-words opacity-52" style={{ color: 'var(--ink-secondary)', textDecoration: 'line-through', textDecorationThickness: '1.5px' }}>
                           {task.title}
                         </div>
                       </div>
@@ -760,13 +628,13 @@ export function VaultView({
                   ))}
                   {completedInline.map((item) => (
                     <div key={`${item.noteId}_${item.lineIndex}`} className="flex items-start justify-between pl-1 pr-3">
-                      <div className="flex items-start min-w-0 flex-1">
+                      <div className="flex min-w-0 flex-1 items-start">
                         <AnimatedCheckbox checked haptics={settings.haptics} label={`Reopen ${item.text}`} onChange={() => onToggleNoteChecklist(item.noteId, item.lineIndex)} />
                         <div className="min-w-0 flex-1 py-[11px]">
                           <div className="text-[15px] leading-[22px] break-words opacity-52" style={{ color: 'var(--ink-secondary)', textDecoration: 'line-through', textDecorationThickness: '1.5px' }}>
                             {item.text}
                           </div>
-                          <button type="button" onClick={() => onOpenNote(item.noteId)} className="mt-1 inline-flex items-center gap-1 text-[11.5px] leading-[16px] cursor-pointer" style={{ color: 'var(--ink-tertiary)' }}>
+                          <button type="button" onClick={() => onOpenNote(item.noteId)} className="mt-1 inline-flex max-w-full items-center gap-1 text-[11.5px] leading-[16px] cursor-pointer" style={{ color: 'var(--ink-tertiary)' }}>
                             <FileText className="h-3 w-3 shrink-0" />
                             <span className="truncate">{item.noteTitle}</span>
                           </button>
@@ -780,6 +648,255 @@ export function VaultView({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Filter & Sort Spring Sheet */}
+      <SpringSheet open={filterSheetOpen} onClose={() => setFilterSheetOpen(false)} ariaLabel="Filter and sort Vault">
+        <div className="flex flex-col gap-4 pb-2">
+          <div className="flex items-center justify-between px-1">
+            <h3 className="text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+              Filter & Sort
+            </h3>
+            <span className="text-[11.5px] font-medium tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
+              {stats.total} total · {stats.active} active · {stats.completed} done
+            </span>
+          </div>
+
+          {/* Search */}
+          <div
+            className="flex h-[42px] items-center gap-2 rounded-[14px] px-3.5"
+            style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-strong)' }}
+          >
+            <Search className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-tertiary)' }} />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search titles, creators, tags..."
+              className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-[var(--ink-tertiary)]"
+              style={{ color: 'var(--ink-primary)' }}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setSearchQuery('')}
+                className="shrink-0 p-1 cursor-pointer"
+                style={{ color: 'var(--ink-tertiary)' }}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+
+          {/* Sort */}
+          <div className="flex flex-col gap-1.5">
+            <span className="px-1 text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              Sort by
+            </span>
+            <SegmentedControl
+              groupId="vault-sort-segment"
+              ariaLabel="Sort vault items"
+              size="sm"
+              options={SORT_OPTIONS}
+              value={sortBy}
+              haptics={settings.haptics}
+              onChange={(k) => setSortBy(k)}
+            />
+          </div>
+
+          {/* Status Filter */}
+          <div className="flex flex-col gap-1.5">
+            <span className="px-1 text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              Status
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {STATUS_FILTERS.map((sf) => (
+                <TagChip
+                  key={sf.id}
+                  active={statusFilter === sf.id}
+                  dotColor={sf.id === 'all' ? undefined : STATUS_META[sf.id].dot}
+                  onClick={() => setStatusFilter(sf.id)}
+                >
+                  {sf.label}
+                </TagChip>
+              ))}
+            </div>
+          </div>
+
+          {/* Genre / Tag Filter */}
+          {allVaultTags.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <span className="px-1 text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                Genres & Tags
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {allVaultTags.map((tag) => (
+                  <TagChip
+                    key={tag}
+                    active={tagFilter === tag}
+                    onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
+                  >
+                    #{tag}
+                  </TagChip>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 pt-1">
+            {hasActiveFilters && (
+              <ActionButton
+                variant="recessed"
+                fullWidth
+                onClick={() => {
+                  setStatusFilter('all')
+                  setTagFilter(null)
+                  setSearchQuery('')
+                  setSortBy('updated')
+                }}
+              >
+                Reset
+              </ActionButton>
+            )}
+            <ActionButton variant="primary" fullWidth onClick={() => setFilterSheetOpen(false)}>
+              Show {filteredVault.length}
+            </ActionButton>
+          </div>
+        </div>
+      </SpringSheet>
+
+      {/* Vault Overflow Menu Sheet (View Mode, Select, Quick Commands, Shelf Manage) */}
+      <SpringSheet open={menuSheetOpen} onClose={() => setMenuSheetOpen(false)} ariaLabel="Vault options">
+        <div className="flex flex-col gap-3 pb-2">
+          <h3 className="px-1 text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+            Vault Actions
+          </h3>
+
+          <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode((m) => (m === 'grid' ? 'list' : 'grid'))
+                setMenuSheetOpen(false)
+              }}
+              className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+              style={{ color: 'var(--ink-primary)' }}
+            >
+              {viewMode === 'grid' ? (
+                <List className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+              ) : (
+                <LayoutGrid className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+              )}
+              <span className="truncate">
+                {viewMode === 'grid' ? 'Switch to List view' : 'Switch to Poster Grid'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={filteredVault.length === 0}
+              onClick={() => {
+                setMenuSheetOpen(false)
+                updateSelectMode(true)
+              }}
+              className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)] disabled:opacity-40"
+              style={{ color: 'var(--ink-primary)' }}
+            >
+              <CheckSquare className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+              <span className="truncate">Select multiple</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMenuSheetOpen(false)
+                setEditingShelf(null)
+                setShelfNameDraft('')
+                setShelfIconDraft('Layers')
+                setShelfSheetOpen(true)
+              }}
+              className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+              style={{ color: 'var(--ink-primary)' }}
+            >
+              <Plus className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+              <span className="truncate">New shelf</span>
+            </button>
+
+            {activeShelf && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuSheetOpen(false)
+                    setEditingShelf(activeShelf)
+                    setShelfNameDraft(activeShelf.name)
+                    setShelfIconDraft(activeShelf.icon || 'Layers')
+                    setShelfSheetOpen(true)
+                  }}
+                  className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                  style={{ color: 'var(--ink-primary)' }}
+                >
+                  <Pencil className="h-[16px] w-[16px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                  <span className="truncate">Rename “{activeShelf.name}”</span>
+                </button>
+                {shelves.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuSheetOpen(false)
+                      setConfirmDeleteShelf(activeShelf)
+                    }}
+                    className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                    style={{ color: 'var(--danger)' }}
+                  >
+                    <Trash2 className="h-[16px] w-[16px] shrink-0" />
+                    <span className="truncate">Delete “{activeShelf.name}”</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+
+          {vaultCommands.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <span className="px-1 text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                Quick Commands
+              </span>
+              <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                {vaultCommands.map((cmd) => {
+                  const Icon = getCommandIcon(cmd.icon)
+                  return (
+                    <button
+                      key={cmd.id}
+                      type="button"
+                      onClick={() => {
+                        setMenuSheetOpen(false)
+                        onRunCommand(cmd)
+                      }}
+                      className="flex h-[50px] w-full items-center gap-3 px-4 text-left cursor-pointer active:bg-[var(--bg-recessed)]"
+                    >
+                      <span
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px]"
+                        style={{ backgroundColor: `${cmd.color}20`, color: cmd.color }}
+                      >
+                        <Icon className="h-4 w-4" strokeWidth={2} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                          {cmd.name}
+                        </div>
+                        <div className="truncate text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                          {cmd.description}
+                        </div>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </SpringSheet>
 
       {/* Morphing Bulk Action Dock for Vault Multi-Select */}
       <AnimatePresence>
@@ -827,9 +944,10 @@ export function VaultView({
                   updateSelectMode(false)
                   onToast(`Updated ${selectedIds.length} items`)
                 }}
-                className="flex h-[48px] w-full items-center px-4 text-[14px] font-medium cursor-pointer"
-                style={{ color: STATUS_META[st].color }}
+                className="flex h-[48px] w-full items-center gap-2.5 px-4 text-[14px] font-medium cursor-pointer"
+                style={{ color: 'var(--ink-primary)' }}
               >
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: STATUS_META[st].dot }} />
                 {getStatusLabel(st, '')}
               </button>
             ))}
@@ -857,7 +975,7 @@ export function VaultView({
                 className="flex h-[48px] w-full items-center px-4 text-[14px] font-medium cursor-pointer"
                 style={{ color: 'var(--ink-primary)' }}
               >
-                {s.name}
+                <span className="truncate">{s.name}</span>
               </button>
             ))}
           </div>
@@ -936,7 +1054,7 @@ export function VaultView({
             whileTap={{ scale: TAP_SCALE.button }}
             transition={SPRINGS.tap}
             disabled={!shelfNameDraft.trim()}
-            className="h-[46px] w-full rounded-full text-[15px] font-semibold cursor-pointer disabled:opacity-40"
+            className="h-[46px] w-full rounded-[14px] text-[15px] font-semibold cursor-pointer disabled:opacity-40"
             style={{ backgroundColor: 'var(--ink-primary)', color: 'var(--ink-inverse)' }}
           >
             {editingShelf ? 'Save' : 'Create Shelf'}

@@ -40,6 +40,7 @@ import { SPRINGS, TAP_SCALE } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 import { TactileToggle } from './TactileToggle'
 import { ConfirmSheet } from './ConfirmSheet'
+import { ActionButton, SegmentedControl, SubpageHeader } from './ui'
 
 const tarzJsHighlight = HighlightStyle.define([
   { tag: [tags.keyword, tags.operatorKeyword], color: 'var(--accent-coral)', fontWeight: '600' },
@@ -295,26 +296,15 @@ export function CommandStudioView({
           />
 
           {/* Placement selector */}
-          <div className="flex items-center gap-1 rounded-full p-1" style={{ backgroundColor: 'var(--bg-recessed)' }}>
-            {PLACEMENTS.map((p) => {
-              const active = placement === p.id
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setPlacement(p.id)}
-                  className="h-[28px] flex-1 rounded-full text-[11.5px] font-semibold cursor-pointer"
-                  style={{
-                    backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
-                    color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-                    boxShadow: active ? 'var(--shadow-thumb)' : 'none',
-                  }}
-                >
-                  {p.label}
-                </button>
-              )
-            })}
-          </div>
+          <SegmentedControl
+            groupId="command-placement-segment"
+            ariaLabel="Command placement"
+            size="sm"
+            options={PLACEMENTS}
+            value={placement}
+            haptics={settings.haptics}
+            onChange={(p) => setPlacement(p)}
+          />
         </div>
 
         {/* Distinct Icon & Color Picker */}
@@ -449,61 +439,43 @@ export function CommandStudioView({
   }
 
   return (
-    <div className="flex flex-col gap-4 px-4 pt-[calc(14px+env(safe-area-inset-top))] tarz-bottom-pad">
-      <header className="flex items-center justify-between px-0.5">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex h-[36px] items-center gap-0.5 rounded-full pl-1.5 pr-3 text-[13px] font-semibold cursor-pointer"
-            style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--ink-primary)', boxShadow: 'var(--shadow-card)' }}
-          >
-            <ChevronLeft className="h-4 w-4" strokeWidth={2.2} />
-            Back
-          </button>
-          <h1 className="text-[20px] font-semibold tracking-[-0.02em]" style={{ color: 'var(--ink-primary)' }}>
-            Commands
-          </h1>
-        </div>
-
-        <motion.button
-          type="button"
-          whileTap={{ scale: TAP_SCALE.pill }}
-          transition={SPRINGS.tap}
-          onClick={() => openEditor(null)}
-          className="tarz-lime-pill inline-flex h-[36px] items-center gap-1 rounded-full px-3 text-[12.5px] font-semibold cursor-pointer"
-        >
-          <Plus className="h-4 w-4" strokeWidth={2.3} />
-          New
-        </motion.button>
-      </header>
+    <div className="flex w-full flex-col gap-4 px-4 tarz-bottom-pad">
+      <SubpageHeader
+        title="Command Studio"
+        onBack={onBack}
+        right={
+          <ActionButton variant="lime" size="sm" onClick={() => openEditor(null)}>
+            <Plus className="h-4 w-4" strokeWidth={2.3} />
+            New
+          </ActionButton>
+        }
+      />
 
       {/* Optional Proxy / Bridge URL */}
       <div className="tarz-card flex flex-col gap-2 p-3.5">
         <div className="flex items-center gap-2 text-[12.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
-          <Globe className="h-4 w-4" style={{ color: 'var(--accent-coral)' }} />
-          Proxy / Bridge URL (optional)
+          <Globe className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-coral)' }} />
+          <span className="truncate">Proxy / Bridge URL (optional)</span>
         </div>
-        <div className="flex gap-2">
+        <div className="flex w-full items-center gap-2">
           <input
             type="text"
             value={proxyDraft}
             onChange={(e) => setProxyDraft(e.target.value)}
             placeholder="https://your-proxy/?url={url}"
-            className="h-[38px] flex-1 rounded-[12px] px-3 text-[12.5px] outline-none"
+            className="h-[40px] min-w-0 flex-1 rounded-[12px] px-3 text-[12.5px] outline-none"
             style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-primary)' }}
           />
-          <button
-            type="button"
+          <ActionButton
+            variant="primary"
+            size="sm"
             onClick={() => {
               onUpdateSettings({ proxyUrl: proxyDraft.trim() })
               onToast('Proxy URL saved')
             }}
-            className="h-[38px] rounded-full px-3.5 text-[12px] font-semibold cursor-pointer"
-            style={{ backgroundColor: 'var(--ink-primary)', color: 'var(--ink-inverse)' }}
           >
             Save
-          </button>
+          </ActionButton>
         </div>
       </div>
 

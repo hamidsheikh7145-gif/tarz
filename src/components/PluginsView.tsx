@@ -2,7 +2,6 @@ import { useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   AlertTriangle,
-  ChevronLeft,
   Code2,
   Copy,
   FileCode2,
@@ -30,6 +29,7 @@ import { triggerHaptic } from '../lib/haptics'
 import { TactileToggle } from './TactileToggle'
 import { SpringSheet } from './SpringSheet'
 import { ConfirmSheet } from './ConfirmSheet'
+import { ActionButton, SubpageHeader } from './ui'
 
 interface PluginsViewProps {
   plugins: PluginRecord[]
@@ -254,78 +254,43 @@ export function PluginsView({
   }
 
   return (
-    <div className="flex flex-col gap-4 px-4 pt-[calc(14px+env(safe-area-inset-top))] tarz-bottom-pad">
-      <header className="flex items-center justify-between px-0.5">
-        <div className="flex items-center gap-2">
-          <motion.button
-            type="button"
-            whileTap={{ scale: TAP_SCALE.pill }}
-            transition={SPRINGS.tap}
-            onClick={onBack}
-            className="inline-flex h-[36px] items-center gap-0.5 rounded-full pl-1.5 pr-3 text-[13px] font-semibold cursor-pointer"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              color: 'var(--ink-primary)',
-              boxShadow: 'var(--shadow-card)',
-            }}
-          >
-            <ChevronLeft className="h-4 w-4" strokeWidth={2.2} />
-            Back
-          </motion.button>
-          <h1
-            className="text-[21px] font-semibold tracking-[-0.02em]"
-            style={{ color: 'var(--ink-primary)' }}
-          >
-            Plugins
-          </h1>
-        </div>
+    <div className="flex w-full flex-col gap-4 px-4 tarz-bottom-pad">
+      <SubpageHeader
+        title="Plugins"
+        onBack={onBack}
+        right={
+          <ActionButton variant="lime" size="sm" onClick={openAddCustom}>
+            <Plus className="h-4 w-4" strokeWidth={2.3} />
+            Add
+          </ActionButton>
+        }
+      />
 
-        <motion.button
-          type="button"
-          whileTap={{ scale: TAP_SCALE.pill }}
-          transition={SPRINGS.tap}
-          onClick={openAddCustom}
-          className="tarz-lime-pill inline-flex h-[36px] items-center gap-1 rounded-full px-3 text-[12.5px] font-semibold cursor-pointer"
+      {safeModeActive && (
+        <div
+          className="tarz-card flex w-full items-center gap-3 px-4 py-3"
+          style={{ backgroundColor: 'var(--accent-coral-soft)' }}
         >
-          <Plus className="h-4 w-4" strokeWidth={2.3} />
-          Add
-        </motion.button>
-      </header>
-
-      {/* Safe Mode Card */}
-      <div className="tarz-card flex items-center justify-between px-4 py-2">
-        <div className="flex items-center gap-3 min-w-0 pr-2">
-          <span
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
-            style={{
-              backgroundColor: safeModeActive ? 'var(--accent-coral-soft)' : 'var(--bg-recessed)',
-              color: safeModeActive ? 'var(--accent-coral)' : 'var(--ink-secondary)',
-            }}
-          >
-            <ShieldAlert className="h-[18px] w-[18px]" strokeWidth={1.9} />
-          </span>
-          <div className="min-w-0">
-            <div className="text-[14px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
-              Safe Mode
-            </div>
-            <div className="text-[11.5px]" style={{ color: 'var(--ink-secondary)' }}>
-              {urlSafeMode
-                ? 'Active via ?safeMode=1 URL parameter'
-                : 'Pause all custom JS plugins safely'}
-            </div>
+          <ShieldAlert className="h-[18px] w-[18px] shrink-0" style={{ color: 'var(--accent-coral)' }} strokeWidth={1.9} />
+          <div className="min-w-0 flex-1 text-[12.5px] font-medium" style={{ color: 'var(--accent-coral)' }}>
+            {urlSafeMode
+              ? 'Safe Mode active via URL (?safeMode=1). Custom plugins paused.'
+              : 'Safe Mode is enabled in Editor & Plugins. Custom plugins are paused.'}
           </div>
+          {!urlSafeMode && (
+            <ActionButton
+              variant="surface"
+              size="sm"
+              onClick={() => {
+                onUpdateSettings({ safeMode: false })
+                onToast('Safe Mode turned off')
+              }}
+            >
+              Resume
+            </ActionButton>
+          )}
         </div>
-        <TactileToggle
-          checked={safeModeActive}
-          disabled={urlSafeMode}
-          onChange={(v) => {
-            onUpdateSettings({ safeMode: v })
-            onToast(v ? 'Safe Mode enabled' : 'Safe Mode turned off')
-          }}
-          label="Toggle safe mode"
-          haptics={settings.haptics}
-        />
-      </div>
+      )}
 
       {/* Built-in Plugins */}
       <section className="flex flex-col gap-2.5">

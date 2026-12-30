@@ -5,25 +5,31 @@ import {
   CheckSquare,
   Copy,
   Download,
+  FolderClosed,
   FolderInput,
   LayoutGrid,
   List,
+  MoreHorizontal,
   Pin,
   Plus,
+  Search,
   Share2,
   Trash2,
+  X,
 } from 'lucide-react'
 import type { AppSettings, Folder, HomeSortId, Note } from '../db/database'
 import { getChecklistProgress } from '../lib/markdown'
-import { SPRINGS, TAP_SCALE } from '../lib/motion'
+import { VIEW_TRANSITION } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 import { DateWidget } from '../components/DateWidget'
 import { NoteCard } from '../components/NoteCard'
 import { AccordionSection } from '../components/AccordionSection'
 import { BulkActionDock } from '../components/BulkActionDock'
 import { SpringSheet } from '../components/SpringSheet'
+import { ActionButton, IconButton, SegmentedControl, TagChip } from '../components/ui'
 
-type HomeFilter = 'all' | 'pinned' | 'checklist' | 'archive'
+type HomeTab = 'all' | 'pinned' | 'folders'
+type ExtraFilter = null | 'checklist' | 'archive'
 
 interface HomeViewProps {
   notes: Note[]
@@ -46,21 +52,22 @@ interface HomeViewProps {
   onBulkDelete: (ids: string[]) => void
   onSelectModeChange?: (active: boolean) => void
   onOpenTasks: () => void
+  onOpenSearch: () => void
+  onOpenFoldersTab: () => void
   onToast: (msg: string) => void
 }
 
-const FILTERS: { id: HomeFilter; label: string }[] = [
+const HOME_TABS = [
   { id: 'all', label: 'All' },
   { id: 'pinned', label: 'Pinned' },
-  { id: 'checklist', label: 'Checklist' },
-  { id: 'archive', label: 'Archive' },
-]
+  { id: 'folders', label: 'Folders' },
+] as const
 
-const SORT_LABELS: Record<HomeSortId, string> = {
-  updated: 'Updated',
-  created: 'Created',
-  alpha: 'A–Z',
-}
+const SORT_OPTIONS: { id: HomeSortId; label: string }[] = [
+  { id: 'updated', label: 'Updated' },
+  { id: 'created', label: 'Created' },
+  { id: 'alpha', label: 'A–Z' },
+]
 
 export function HomeView({
   notes,
@@ -83,20 +90,35 @@ export function HomeView({
   onBulkDelete,
   onSelectModeChange,
   onOpenTasks,
+  onOpenSearch,
+  onOpenFoldersTab,
   onToast,
 }: HomeViewProps) {
-  const [filter, setFilter] = useState<HomeFilter>('all')
+  const [tab, setTab] = useState<HomeTab>('all')
+  const [extraFilter, setExtraFilter] = useState<ExtraFilter>(null)
   const [pinnedOpen, setPinnedOpen] = useState(true)
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false)
   const [actionNote, setActionNote] = useState<Note | null>(null)
   const [moveSheetNote, setMoveSheetNote] = useState<Note | null>(null)
   const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false)
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null)
 
   const homeSort: HomeSortId = settings.homeSort ?? 'updated'
   const folderMap = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
   const liveNotes = useMemo(() => notes.filter((n) => n.deletedAt === null), [notes])
   const nonArchivedCount = useMemo(() => liveNotes.filter((n) => !n.archived).length, [liveNotes])
+
+  const folderCounts = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const n of liveNotes) {
+      if (!n.archived && n.folderId) {
+        map.set(n.folderId, (map.get(n.folderId) ?? 0) + 1)
+      }
+    }
+    return map
+  }, [liveNotes])
 
   const updateSelectMode = (next: boolean) => {
     setSelectMode(next)
@@ -118,26 +140,30 @@ export function HomeView({
       }
       return b.updatedAt - a.updatedAt
     })
-    switch (filter) {
-      case 'pinned':
-        return sorted.filter((n) => n.pinned && !n.archived)
-      case 'checklist':
-        return sorted.filter((n) => !n.archived && getChecklistProgress(n.body).total > 0)
-      case 'archive':
-        return sorted.filter((n) => n.archived)
-      case 'all':
-      default:
-        return sorted.filter((n) => !n.archived)
-    }
-  }, [liveNotes, filter, homeSort])
 
+    if (extraFilter === 'checklist') {
+      return sorted.filter((n) => !n.archived && getChecklistProgress(n.body).total > 0)
+    }
+    if (extraFilter === 'archive') {
+      return sorted.filter((n) => n.archived)
+    }
+    if (tab === 'pinned') {
+      return sorted.filter((n) => n.pinned && !n.archived)
+    }
+    if (tab === 'folders' && selectedFolderId) {
+      return sorted.filter((n) => !n.archived && n.folderId === selectedFolderId)
+    }
+    return sorted.filter((n) => !n.archived)
+  }, [liveNotes, tab, extraFilter, homeSort, selectedFolderId])
+
+  const showPinnedAccordion = tab === 'all' && !extraFilter
   const pinnedNotes = useMemo(
-    () => (filter === 'all' ? filteredNotes.filter((n) => n.pinned) : []),
-    [filteredNotes, filter]
+    () => (showPinnedAccordion ? filteredNotes.filter((n) => n.pinned) : []),
+    [filteredNotes, showPinnedAccordion]
   )
   const regularNotes = useMemo(
-    () => (filter === 'all' ? filteredNotes.filter((n) => !n.pinned) : filteredNotes),
-    [filteredNotes, filter]
+    () => (showPinnedAccordion ? filteredNotes.filter((n) => !n.pinned) : filteredNotes),
+    [filteredNotes, showPinnedAccordion]
   )
 
   const handleShareNote = async (note: Note) => {
@@ -154,31 +180,21 @@ export function HomeView({
     }
   }
 
-  const cycleSort = () => {
-    const order: HomeSortId[] = ['updated', 'created', 'alpha']
-    const next = order[(order.indexOf(homeSort) + 1) % order.length]
-    triggerHaptic(5, settings.haptics)
-    onChangeSort(next)
-  }
-
-  const emptyCopy: Record<HomeFilter, { title: string; body: string; cta: string; tpl?: 'checklist' }> = {
-    all: { title: 'A quiet page awaits', body: 'Capture a quick thought, outline an idea, or start a checklist.', cta: 'Create note' },
-    pinned: { title: 'No pinned notes', body: 'Tap the pin icon on any note to keep it close at the top.', cta: 'Create note' },
-    checklist: { title: 'No checklists yet', body: 'Add `- [ ]` lines inside any note or tap below to start one.', cta: 'New checklist', tpl: 'checklist' },
-    archive: { title: 'Archive is empty', body: 'Archived notes stay searchable and out of your main feed.', cta: 'Create note' },
-  }
+  const activeFolderObj = selectedFolderId ? folderMap.get(selectedFolderId) ?? null : null
 
   return (
-    <div className="flex flex-col px-4 pt-[calc(14px+env(safe-area-inset-top))] tarz-bottom-pad">
-      {/* Header or Multi-Select Top Bar */}
+    <div className="flex w-full flex-col px-4 pt-[calc(14px+env(safe-area-inset-top))] tarz-bottom-pad">
+      {/* Calm compact header OR Multi-Select bar */}
       {selectMode ? (
-        <header className="mb-3.5 flex h-[40px] items-center justify-between px-0.5">
-          <div className="flex items-center gap-2">
-            <span className="text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+        <header className="mb-3.5 flex min-h-[44px] w-full items-center justify-between gap-2 px-0.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span
+              className="truncate text-[16px] font-semibold tabular-nums"
+              style={{ color: 'var(--ink-primary)' }}
+            >
               {selectedIds.length} selected
             </span>
-            <button
-              type="button"
+            <TagChip
               onClick={() => {
                 if (selectedIds.length === filteredNotes.length) {
                   setSelectedIds([])
@@ -186,204 +202,277 @@ export function HomeView({
                   setSelectedIds(filteredNotes.map((n) => n.id))
                 }
               }}
-              className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold cursor-pointer"
-              style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-secondary)' }}
             >
-              {selectedIds.length === filteredNotes.length ? 'Deselect All' : 'Select All'}
-            </button>
+              {selectedIds.length === filteredNotes.length ? 'Clear' : 'All'}
+            </TagChip>
           </div>
-          <button
-            type="button"
-            onClick={() => updateSelectMode(false)}
-            className="h-[34px] rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer"
-            style={{ backgroundColor: 'var(--ink-primary)', color: 'var(--ink-inverse)' }}
-          >
+          <ActionButton variant="primary" size="sm" onClick={() => updateSelectMode(false)}>
             Done
-          </button>
+          </ActionButton>
         </header>
       ) : (
-        <header className="flex items-center justify-between mb-3.5 px-0.5">
-          <div className="flex items-center gap-2">
-            <h1 className="text-[22px] font-semibold tracking-[-0.025em] leading-none" style={{ color: 'var(--ink-primary)' }}>
+        <header className="mb-3.5 flex min-h-[44px] w-full items-center justify-between gap-2 px-0.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <h1
+              className="truncate text-[22px] font-semibold tracking-[-0.025em] leading-none"
+              style={{ color: 'var(--ink-primary)' }}
+            >
               Tarz
             </h1>
-            <span className="h-[6px] w-[6px] rounded-full mt-1" style={{ backgroundColor: 'var(--accent-coral)' }} />
+            <span
+              className="mt-0.5 h-[6px] w-[6px] shrink-0 rounded-full"
+              style={{ backgroundColor: 'var(--accent-coral)' }}
+            />
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={cycleSort}
-              className="h-[36px] rounded-full px-3 text-[11.5px] font-semibold cursor-pointer"
-              style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--ink-secondary)', boxShadow: 'var(--shadow-card)', border: '1px solid var(--border-hairline)' }}
-            >
-              {SORT_LABELS[homeSort]}
-            </button>
-            {filteredNotes.length > 0 && (
-              <button
-                type="button"
-                aria-label="Select multiple notes"
-                onClick={() => updateSelectMode(true)}
-                className="flex h-[36px] w-[36px] items-center justify-center rounded-full cursor-pointer"
-                style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--ink-secondary)', boxShadow: 'var(--shadow-card)', border: '1px solid var(--border-hairline)' }}
-              >
-                <CheckSquare className="h-[16px] w-[16px]" strokeWidth={1.85} />
-              </button>
-            )}
-            <motion.button
-              type="button"
-              whileTap={{ scale: TAP_SCALE.button }}
-              transition={SPRINGS.tap}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <IconButton
+              ariaLabel="Search notes, tags, and folders"
+              variant="surface"
               onClick={() => {
-                triggerHaptic(6, settings.haptics)
-                onToggleViewMode()
+                triggerHaptic(5, settings.haptics)
+                onOpenSearch()
               }}
-              aria-label={settings.viewMode === 'list' ? 'Switch to grid view' : 'Switch to list view'}
-              className="flex h-[36px] w-[36px] items-center justify-center rounded-full cursor-pointer"
-              style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--ink-primary)', boxShadow: 'var(--shadow-card)', border: '1px solid var(--border-hairline)' }}
             >
-              {settings.viewMode === 'list' ? (
-                <LayoutGrid className="h-[16px] w-[16px]" strokeWidth={1.85} />
-              ) : (
-                <List className="h-[17px] w-[17px]" strokeWidth={1.9} />
-              )}
-            </motion.button>
+              <Search className="h-[17px] w-[17px]" strokeWidth={1.9} />
+            </IconButton>
+
+            <IconButton
+              ariaLabel="More options"
+              variant="surface"
+              badgeDot={extraFilter !== null}
+              onClick={() => {
+                triggerHaptic(5, settings.haptics)
+                setHeaderMenuOpen(true)
+              }}
+            >
+              <MoreHorizontal className="h-[18px] w-[18px]" strokeWidth={1.9} />
+            </IconButton>
           </div>
         </header>
       )}
 
-      <div className="flex items-stretch gap-2.5">
+      {/* Compact Date Hero */}
+      <div className="flex w-full items-stretch">
         <DateWidget noteCount={nonArchivedCount} openTaskCount={openTaskCount} onClick={onOpenTasks} />
       </div>
 
-      {/* Sliding layoutId filter pills */}
-      <div
-        role="tablist"
-        aria-label="Filter notes"
-        className="mt-4 flex items-center gap-1 rounded-full p-1"
-        style={{ backgroundColor: 'var(--bg-recessed)', border: '1px solid var(--border-hairline)' }}
-      >
-        {FILTERS.map((item) => {
-          const active = filter === item.id
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => {
-                triggerHaptic(5, settings.haptics)
-                setFilter(item.id)
-              }}
-              className="relative flex h-[34px] flex-1 items-center justify-center rounded-full text-[12.5px] font-semibold cursor-pointer focus:outline-none"
-              style={{ color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)' }}
-            >
-              {active && (
-                <motion.span
-                  layoutId="home-filter-pill"
-                  transition={SPRINGS.pill}
-                  className="absolute inset-0 rounded-full"
-                  style={{ backgroundColor: 'var(--bg-surface)', boxShadow: 'var(--shadow-thumb)' }}
-                />
-              )}
-              <span className="relative z-10">{item.label}</span>
-            </button>
-          )
-        })}
+      {/* ONE clean horizontal SegmentedControl */}
+      <div className="mt-4">
+        <SegmentedControl
+          groupId="home-main-segment"
+          ariaLabel="Notes view filter"
+          options={HOME_TABS}
+          value={tab}
+          haptics={settings.haptics}
+          onChange={(next) => {
+            setTab(next)
+            setExtraFilter(null)
+            if (next !== 'folders') setSelectedFolderId(null)
+          }}
+        />
       </div>
 
-      {/* Notes Content */}
-      <div className="mt-4 flex flex-col gap-3">
-        {filteredNotes.length === 0 ? (
-          <motion.div
-            key={`empty-${filter}`}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={SPRINGS.list}
-            className="tarz-card mt-3 flex flex-col items-center px-6 py-10 text-center"
+      {/* Active overflow filter pill (only shown when Checklists or Archive selected) */}
+      {extraFilter && (
+        <div className="mt-3 flex items-center justify-between gap-2 px-0.5">
+          <TagChip dotColor="var(--accent-coral)">
+            {extraFilter === 'checklist' ? 'Checklists' : 'Archive'}
+          </TagChip>
+          <button
+            type="button"
+            onClick={() => setExtraFilter(null)}
+            className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-semibold cursor-pointer"
+            style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-secondary)' }}
           >
-            <h2 className="text-[16px] font-semibold tracking-[-0.015em]" style={{ color: 'var(--ink-primary)' }}>
-              {emptyCopy[filter].title}
-            </h2>
-            <p className="mt-1.5 max-w-[240px] text-[13.5px] leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
-              {emptyCopy[filter].body}
-            </p>
-            <motion.button
-              type="button"
-              whileTap={{ scale: TAP_SCALE.pill }}
-              transition={SPRINGS.tap}
-              onClick={() => onCreateNote(emptyCopy[filter].tpl ?? 'note')}
-              className="tarz-lime-pill mt-5 inline-flex h-[44px] items-center gap-1.5 rounded-full px-5 text-[14px] font-semibold cursor-pointer"
-            >
-              <Plus className="h-4 w-4" strokeWidth={2.4} />
-              {emptyCopy[filter].cta}
-            </motion.button>
+            <X className="h-3 w-3" />
+            Clear
+          </button>
+        </div>
+      )}
+
+      {/* Content */}
+      <AnimatePresence mode="wait" initial={false}>
+        {tab === 'folders' && !extraFilter && !selectedFolderId ? (
+          <motion.div
+            key="home-folders"
+            {...VIEW_TRANSITION}
+            className="mt-4 flex flex-col gap-3"
+          >
+            {folders.length === 0 ? (
+              <div className="tarz-card flex flex-col items-center px-6 py-9 text-center">
+                <p className="text-[13.5px]" style={{ color: 'var(--ink-secondary)' }}>
+                  Organize notes into calm folders.
+                </p>
+                <ActionButton variant="lime" className="mt-4" onClick={onOpenFoldersTab}>
+                  <Plus className="h-4 w-4" strokeWidth={2.2} />
+                  Manage folders
+                </ActionButton>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {folders.map((folder) => {
+                    const count = folderCounts.get(folder.id) ?? 0
+                    return (
+                      <button
+                        key={folder.id}
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic(5, settings.haptics)
+                          setSelectedFolderId(folder.id)
+                        }}
+                        className="tarz-card flex min-h-[88px] flex-col justify-between p-3.5 text-left cursor-pointer active:scale-[0.97] transition-transform"
+                      >
+                        <span
+                          className="flex h-8 w-8 items-center justify-center rounded-[11px]"
+                          style={{ backgroundColor: `${folder.color}1E`, color: folder.color }}
+                        >
+                          <FolderClosed className="h-4 w-4" strokeWidth={2} />
+                        </span>
+                        <div className="mt-2.5 min-w-0">
+                          <div className="truncate text-[14px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                            {folder.name}
+                          </div>
+                          <div className="text-[11.5px] tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+                            {count} {count === 1 ? 'note' : 'notes'}
+                          </div>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+                <ActionButton variant="surface" size="sm" fullWidth onClick={onOpenFoldersTab}>
+                  Manage folders & tags
+                </ActionButton>
+              </>
+            )}
           </motion.div>
         ) : (
-          <>
-            {pinnedNotes.length > 0 && (
-              <AccordionSection title="Pinned" count={pinnedNotes.length} open={pinnedOpen} onToggle={() => setPinnedOpen((o) => !o)} accentDot>
-                <div className={settings.viewMode === 'grid' ? 'grid grid-cols-2 gap-2.5' : 'flex flex-col gap-2.5'}>
-                  <AnimatePresence initial={false}>
-                    {pinnedNotes.map((note) => (
-                      <NoteCard
-                        key={note.id}
-                        note={note}
-                        folder={note.folderId ? folderMap.get(note.folderId) : undefined}
-                        viewMode={settings.viewMode}
-                        compact={settings.compactCards}
-                        selectMode={selectMode}
-                        selected={selectedIds.includes(note.id)}
-                        haptics={settings.haptics}
-                        onOpen={onOpenNote}
-                        onPinToggle={onPinToggle}
-                        onMore={(n) => setActionNote(n)}
-                        onToggleSelect={toggleSelected}
-                      />
-                    ))}
-                  </AnimatePresence>
-                </div>
-              </AccordionSection>
+          <motion.div
+            key={`home-notes-${extraFilter ?? tab}-${selectedFolderId ?? 'all'}`}
+            {...VIEW_TRANSITION}
+            className="mt-4 flex flex-col gap-3"
+          >
+            {tab === 'folders' && activeFolderObj && !extraFilter && (
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <TagChip dotColor={activeFolderObj.color} maxWidthClass="max-w-[200px]">
+                  {activeFolderObj.name}
+                </TagChip>
+                <button
+                  type="button"
+                  onClick={() => setSelectedFolderId(null)}
+                  className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-semibold cursor-pointer"
+                  style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-secondary)' }}
+                >
+                  All folders
+                </button>
+              </div>
             )}
 
-            {regularNotes.length > 0 && (
-              <section className="flex flex-col gap-2.5">
-                {filter === 'all' && pinnedNotes.length > 0 && (
-                  <div className="flex items-center gap-2 px-1 pt-1">
-                    <h2 className="text-[14px] font-semibold tracking-[-0.01em]" style={{ color: 'var(--ink-primary)' }}>
-                      Recent Notes
-                    </h2>
-                    <span className="inline-flex h-[20px] min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums" style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-secondary)' }}>
-                      {regularNotes.length}
-                    </span>
-                  </div>
+            {filteredNotes.length === 0 ? (
+              <div className="tarz-card mt-2 flex flex-col items-center px-6 py-10 text-center">
+                <h2 className="text-[16px] font-semibold tracking-[-0.015em]" style={{ color: 'var(--ink-primary)' }}>
+                  {extraFilter === 'archive'
+                    ? 'Archive is empty'
+                    : extraFilter === 'checklist'
+                    ? 'No checklists yet'
+                    : tab === 'pinned'
+                    ? 'No pinned notes'
+                    : 'A quiet page awaits'}
+                </h2>
+                <p className="mt-1.5 max-w-[240px] text-[13px] leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
+                  {extraFilter === 'archive'
+                    ? 'Archived notes stay searchable and out of your main feed.'
+                    : extraFilter === 'checklist'
+                    ? 'Add checklist items inside any note or start one now.'
+                    : tab === 'pinned'
+                    ? 'Long-press any note to pin it to the top.'
+                    : 'Capture a quick thought, note, or checklist.'}
+                </p>
+                <ActionButton
+                  variant="lime"
+                  className="mt-5"
+                  onClick={() => onCreateNote(extraFilter === 'checklist' ? 'checklist' : 'note')}
+                >
+                  <Plus className="h-4 w-4" strokeWidth={2.4} />
+                  {extraFilter === 'checklist' ? 'New checklist' : 'Create note'}
+                </ActionButton>
+              </div>
+            ) : (
+              <>
+                {pinnedNotes.length > 0 && (
+                  <AccordionSection
+                    title="Pinned"
+                    count={pinnedNotes.length}
+                    open={pinnedOpen}
+                    onToggle={() => setPinnedOpen((o) => !o)}
+                    accentDot
+                  >
+                    <div className={settings.viewMode === 'grid' ? 'grid grid-cols-2 gap-2.5' : 'flex flex-col gap-2.5'}>
+                      <AnimatePresence initial={false}>
+                        {pinnedNotes.map((note) => (
+                          <NoteCard
+                            key={note.id}
+                            note={note}
+                            folder={note.folderId ? folderMap.get(note.folderId) : undefined}
+                            viewMode={settings.viewMode}
+                            compact={settings.compactCards}
+                            selectMode={selectMode}
+                            selected={selectedIds.includes(note.id)}
+                            haptics={settings.haptics}
+                            onOpen={onOpenNote}
+                            onMore={(n) => setActionNote(n)}
+                            onToggleSelect={toggleSelected}
+                          />
+                        ))}
+                      </AnimatePresence>
+                    </div>
+                  </AccordionSection>
                 )}
 
-                <div className={settings.viewMode === 'grid' ? 'grid grid-cols-2 gap-2.5' : 'flex flex-col gap-2.5'}>
-                  <AnimatePresence initial={false}>
-                    {regularNotes.map((note) => (
-                      <NoteCard
-                        key={note.id}
-                        note={note}
-                        folder={note.folderId ? folderMap.get(note.folderId) : undefined}
-                        viewMode={settings.viewMode}
-                        compact={settings.compactCards}
-                        selectMode={selectMode}
-                        selected={selectedIds.includes(note.id)}
-                        haptics={settings.haptics}
-                        onOpen={onOpenNote}
-                        onPinToggle={onPinToggle}
-                        onMore={(n) => setActionNote(n)}
-                        onToggleSelect={toggleSelected}
-                      />
-                    ))}
-                  </AnimatePresence>
-                </div>
-              </section>
+                {regularNotes.length > 0 && (
+                  <section className="flex flex-col gap-2.5">
+                    {showPinnedAccordion && pinnedNotes.length > 0 && (
+                      <div className="flex items-center gap-2 px-1 pt-1">
+                        <h2 className="text-[14px] font-semibold tracking-[-0.01em]" style={{ color: 'var(--ink-primary)' }}>
+                          Recent
+                        </h2>
+                        <span
+                          className="inline-flex h-[20px] min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums"
+                          style={{ backgroundColor: 'var(--bg-recessed)', color: 'var(--ink-secondary)' }}
+                        >
+                          {regularNotes.length}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className={settings.viewMode === 'grid' ? 'grid grid-cols-2 gap-2.5' : 'flex flex-col gap-2.5'}>
+                      <AnimatePresence initial={false}>
+                        {regularNotes.map((note) => (
+                          <NoteCard
+                            key={note.id}
+                            note={note}
+                            folder={note.folderId ? folderMap.get(note.folderId) : undefined}
+                            viewMode={settings.viewMode}
+                            compact={settings.compactCards}
+                            selectMode={selectMode}
+                            selected={selectedIds.includes(note.id)}
+                            haptics={settings.haptics}
+                            onOpen={onOpenNote}
+                            onMore={(n) => setActionNote(n)}
+                            onToggleSelect={toggleSelected}
+                          />
+                        ))}
+                      </AnimatePresence>
+                    </div>
+                  </section>
+                )}
+              </>
             )}
-          </>
+          </motion.div>
         )}
-      </div>
+      </AnimatePresence>
 
       {/* Morphing Bulk Action Dock for Notes Multi-Select */}
       <AnimatePresence>
@@ -407,7 +496,7 @@ export function HomeView({
               },
               {
                 id: 'export',
-                label: 'Export .zip',
+                label: 'Export',
                 icon: <Download className="h-[18px] w-[18px]" />,
                 onClick: () => {
                   onBulkExport(selectedIds)
@@ -429,48 +518,185 @@ export function HomeView({
         )}
       </AnimatePresence>
 
+      {/* Home Overflow Menu Sheet (Sort, View Mode, Select, Checklists, Archive) */}
+      <SpringSheet open={headerMenuOpen} onClose={() => setHeaderMenuOpen(false)} ariaLabel="Home options">
+        <div className="flex flex-col gap-3 pb-2">
+          <h3 className="px-1 text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+            View & Sort
+          </h3>
+
+          <SegmentedControl
+            groupId="home-sort-segment"
+            ariaLabel="Sort notes by"
+            options={SORT_OPTIONS}
+            value={homeSort}
+            haptics={settings.haptics}
+            onChange={(sort) => onChangeSort(sort)}
+          />
+
+          <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => {
+                onToggleViewMode()
+                setHeaderMenuOpen(false)
+              }}
+              className="flex h-[48px] w-full items-center justify-between gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+              style={{ color: 'var(--ink-primary)' }}
+            >
+              <span className="flex min-w-0 flex-1 items-center gap-3">
+                {settings.viewMode === 'list' ? (
+                  <LayoutGrid className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                ) : (
+                  <List className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                )}
+                <span className="truncate">
+                  {settings.viewMode === 'list' ? 'Switch to Grid view' : 'Switch to List view'}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setHeaderMenuOpen(false)
+                updateSelectMode(true)
+              }}
+              disabled={filteredNotes.length === 0}
+              className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)] disabled:opacity-40"
+              style={{ color: 'var(--ink-primary)' }}
+            >
+              <CheckSquare className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+              <span className="truncate">Select multiple</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setExtraFilter(extraFilter === 'checklist' ? null : 'checklist')
+                setHeaderMenuOpen(false)
+              }}
+              className="flex h-[48px] w-full items-center justify-between gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+              style={{ color: 'var(--ink-primary)' }}
+            >
+              <span className="flex min-w-0 flex-1 items-center gap-3">
+                <CheckSquare className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--accent-coral)' }} />
+                <span className="truncate">Checklists only</span>
+              </span>
+              {extraFilter === 'checklist' && (
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: 'var(--accent-coral)' }} />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setExtraFilter(extraFilter === 'archive' ? null : 'archive')
+                setHeaderMenuOpen(false)
+              }}
+              className="flex h-[48px] w-full items-center justify-between gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+              style={{ color: 'var(--ink-primary)' }}
+            >
+              <span className="flex min-w-0 flex-1 items-center gap-3">
+                <Archive className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                <span className="truncate">Archive</span>
+              </span>
+              {extraFilter === 'archive' && (
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: 'var(--accent-coral)' }} />
+              )}
+            </button>
+          </div>
+        </div>
+      </SpringSheet>
+
       {/* Note Long-Press / Action Sheet */}
       <SpringSheet open={actionNote !== null} onClose={() => setActionNote(null)} ariaLabel="Note options">
         {actionNote && (
           <div className="flex flex-col gap-2 pb-2">
-            <div className="px-1.5 pb-1">
-              <h3 className="text-[16px] font-semibold truncate" style={{ color: 'var(--ink-primary)' }}>
-                {actionNote.title.trim() || 'Untitled note'}
-              </h3>
-            </div>
+            <h3 className="truncate px-1.5 pb-1 text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+              {actionNote.title.trim() || 'Untitled note'}
+            </h3>
             <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-              <button type="button" onClick={() => { onPinToggle(actionNote); setActionNote(null) }} className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]" style={{ color: 'var(--ink-primary)' }}>
-                <Pin className="h-[17px] w-[17px]" style={{ color: 'var(--accent-coral)' }} />
-                {actionNote.pinned ? 'Unpin note' : 'Pin to top'}
+              <button
+                type="button"
+                onClick={() => { onPinToggle(actionNote); setActionNote(null) }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <Pin className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--accent-coral)' }} />
+                <span className="truncate">{actionNote.pinned ? 'Unpin note' : 'Pin to top'}</span>
               </button>
-              <button type="button" onClick={() => { const t = actionNote; setActionNote(null); setTimeout(() => setMoveSheetNote(t), 140) }} className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]" style={{ color: 'var(--ink-primary)' }}>
-                <FolderInput className="h-[17px] w-[17px]" style={{ color: 'var(--ink-secondary)' }} />
-                Move to folder
+              <button
+                type="button"
+                onClick={() => {
+                  const t = actionNote
+                  setActionNote(null)
+                  setTimeout(() => setMoveSheetNote(t), 140)
+                }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <FolderInput className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                <span className="truncate">Move to folder</span>
               </button>
-              <button type="button" onClick={() => { onDuplicate(actionNote); setActionNote(null) }} className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]" style={{ color: 'var(--ink-primary)' }}>
-                <Copy className="h-[17px] w-[17px]" style={{ color: 'var(--ink-secondary)' }} />
-                Duplicate note
+              <button
+                type="button"
+                onClick={() => { onDuplicate(actionNote); setActionNote(null) }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <Copy className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                <span className="truncate">Duplicate note</span>
               </button>
-              <button type="button" onClick={() => { void handleShareNote(actionNote); setActionNote(null) }} className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]" style={{ color: 'var(--ink-primary)' }}>
-                <Share2 className="h-[17px] w-[17px]" style={{ color: 'var(--ink-secondary)' }} />
-                Share
+              <button
+                type="button"
+                onClick={() => { void handleShareNote(actionNote); setActionNote(null) }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <Share2 className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                <span className="truncate">Share</span>
               </button>
-              <button type="button" onClick={() => { onExportNote(actionNote); setActionNote(null) }} className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]" style={{ color: 'var(--ink-primary)' }}>
-                <Download className="h-[17px] w-[17px]" style={{ color: 'var(--ink-secondary)' }} />
-                Export as .md
+              <button
+                type="button"
+                onClick={() => { onExportNote(actionNote); setActionNote(null) }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <Download className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                <span className="truncate">Export as .md</span>
               </button>
-              <button type="button" onClick={() => { updateSelectMode(true); setSelectedIds([actionNote.id]); setActionNote(null) }} className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]" style={{ color: 'var(--ink-primary)' }}>
-                <CheckSquare className="h-[17px] w-[17px]" style={{ color: 'var(--ink-secondary)' }} />
-                Select Multiple
+              <button
+                type="button"
+                onClick={() => {
+                  updateSelectMode(true)
+                  setSelectedIds([actionNote.id])
+                  setActionNote(null)
+                }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <CheckSquare className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                <span className="truncate">Select multiple</span>
               </button>
-              <button type="button" onClick={() => { onArchiveToggle(actionNote); setActionNote(null) }} className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]" style={{ color: 'var(--ink-primary)' }}>
-                <Archive className="h-[17px] w-[17px]" style={{ color: 'var(--ink-secondary)' }} />
-                {actionNote.archived ? 'Restore from archive' : 'Archive note'}
+              <button
+                type="button"
+                onClick={() => { onArchiveToggle(actionNote); setActionNote(null) }}
+                className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <Archive className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                <span className="truncate">{actionNote.archived ? 'Restore from archive' : 'Archive note'}</span>
               </button>
             </div>
-            <button type="button" onClick={() => { onDelete(actionNote); setActionNote(null) }} className="tarz-card flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-semibold cursor-pointer active:opacity-80" style={{ color: 'var(--danger)' }}>
-              <Trash2 className="h-[17px] w-[17px]" />
-              Move to Trash
+            <button
+              type="button"
+              onClick={() => { onDelete(actionNote); setActionNote(null) }}
+              className="tarz-card flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-semibold cursor-pointer active:opacity-80"
+              style={{ color: 'var(--danger)' }}
+            >
+              <Trash2 className="h-[17px] w-[17px] shrink-0" />
+              <span className="truncate">Move to Trash</span>
             </button>
           </div>
         )}
@@ -480,19 +706,36 @@ export function HomeView({
       <SpringSheet open={moveSheetNote !== null} onClose={() => setMoveSheetNote(null)} ariaLabel="Move note to folder">
         {moveSheetNote && (
           <div className="flex flex-col gap-2 pb-2">
-            <h3 className="px-1 text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>Move to folder</h3>
+            <h3 className="px-1 text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+              Move to folder
+            </h3>
             <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-              <button type="button" onClick={() => { onMoveNoteFolder(moveSheetNote.id, null); setMoveSheetNote(null) }} className="flex h-[48px] w-full items-center justify-between px-4 text-[14px] font-medium cursor-pointer" style={{ color: 'var(--ink-primary)' }}>
-                <span>Uncategorized</span>
-                {moveSheetNote.folderId === null && <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: 'var(--accent-coral)' }} />}
+              <button
+                type="button"
+                onClick={() => { onMoveNoteFolder(moveSheetNote.id, null); setMoveSheetNote(null) }}
+                className="flex h-[48px] w-full items-center justify-between gap-3 px-4 text-[14px] font-medium cursor-pointer"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <span className="truncate">Uncategorized</span>
+                {moveSheetNote.folderId === null && (
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: 'var(--accent-coral)' }} />
+                )}
               </button>
               {folders.map((folder) => (
-                <button key={folder.id} type="button" onClick={() => { onMoveNoteFolder(moveSheetNote.id, folder.id); setMoveSheetNote(null) }} className="flex h-[48px] w-full items-center justify-between px-4 text-[14px] font-medium cursor-pointer" style={{ color: 'var(--ink-primary)' }}>
-                  <span className="flex items-center gap-2.5">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: folder.color }} />
-                    {folder.name}
+                <button
+                  key={folder.id}
+                  type="button"
+                  onClick={() => { onMoveNoteFolder(moveSheetNote.id, folder.id); setMoveSheetNote(null) }}
+                  className="flex h-[48px] w-full items-center justify-between gap-3 px-4 text-[14px] font-medium cursor-pointer"
+                  style={{ color: 'var(--ink-primary)' }}
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: folder.color }} />
+                    <span className="truncate">{folder.name}</span>
                   </span>
-                  {moveSheetNote.folderId === folder.id && <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: 'var(--accent-coral)' }} />}
+                  {moveSheetNote.folderId === folder.id && (
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: 'var(--accent-coral)' }} />
+                  )}
                 </button>
               ))}
             </div>
@@ -507,13 +750,32 @@ export function HomeView({
             Move {selectedIds.length} notes to...
           </h3>
           <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-            <button type="button" onClick={() => { onBulkMove(selectedIds, null); setBulkMoveOpen(false); updateSelectMode(false) }} className="flex h-[48px] w-full items-center px-4 text-[14px] font-medium cursor-pointer" style={{ color: 'var(--ink-primary)' }}>
+            <button
+              type="button"
+              onClick={() => {
+                onBulkMove(selectedIds, null)
+                setBulkMoveOpen(false)
+                updateSelectMode(false)
+              }}
+              className="flex h-[48px] w-full items-center px-4 text-[14px] font-medium cursor-pointer"
+              style={{ color: 'var(--ink-primary)' }}
+            >
               Uncategorized
             </button>
             {folders.map((folder) => (
-              <button key={folder.id} type="button" onClick={() => { onBulkMove(selectedIds, folder.id); setBulkMoveOpen(false); updateSelectMode(false) }} className="flex h-[48px] w-full items-center gap-2.5 px-4 text-[14px] font-medium cursor-pointer" style={{ color: 'var(--ink-primary)' }}>
-                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: folder.color }} />
-                {folder.name}
+              <button
+                key={folder.id}
+                type="button"
+                onClick={() => {
+                  onBulkMove(selectedIds, folder.id)
+                  setBulkMoveOpen(false)
+                  updateSelectMode(false)
+                }}
+                className="flex h-[48px] w-full items-center gap-2.5 px-4 text-[14px] font-medium cursor-pointer"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: folder.color }} />
+                <span className="truncate">{folder.name}</span>
               </button>
             ))}
           </div>
