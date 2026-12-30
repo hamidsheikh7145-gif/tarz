@@ -1,6 +1,9 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { Capacitor } from '@capacitor/core'
+import { App as CapApp } from '@capacitor/app'
+import { StatusBar, Style } from '@capacitor/status-bar'
 import {
   DEFAULT_SETTINGS,
   THEME_META,
@@ -158,7 +161,7 @@ export function App() {
     setPluginRuntime(pluginManager.reload(plugins, Boolean(settings.safeMode)))
   }, [plugins, settings.safeMode])
 
-  // Sync theme & global UI scale to <html>
+  // Sync theme & global UI scale to <html> and native Android StatusBar
   useEffect(() => {
     const themeId = settings.theme
     document.documentElement.setAttribute('data-theme', themeId)
@@ -166,6 +169,14 @@ export function App() {
     const metaEl = document.getElementById('theme-color-meta')
     if (metaEl) {
       metaEl.setAttribute('content', THEME_META[themeId].themeColor)
+    }
+    if (Capacitor.isNativePlatform()) {
+      const bgColor = THEME_META[themeId].themeColor
+      // Capacitor StatusBar: Style.Dark = light icons (for dark bg), Style.Light = dark icons (for light bg)
+      const iconStyle = themeId === 'soft-dark' ? Style.Dark : Style.Light
+      void StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {})
+      void StatusBar.setBackgroundColor({ color: bgColor }).catch(() => {})
+      void StatusBar.setStyle({ style: iconStyle }).catch(() => {})
     }
   }, [settings.theme, settings.uiScale])
 
@@ -182,11 +193,15 @@ export function App() {
     searchOpen: false,
     promptOpen: false,
     settingsSub: false,
+    openNoteId: null as string | null,
+    activeTab: 'home' as DockTab,
   })
   overlayStateRef.current = {
     searchOpen,
     promptOpen: promptRequest !== null,
     settingsSub: showTrashInSettings || showPluginsInSettings || showCommandsInSettings,
+    openNoteId,
+    activeTab,
   }
 
   useEffect(() => {
@@ -230,6 +245,62 @@ export function App() {
     }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  // Native Capacitor Android hardware/gesture Back button integration
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return
+    let handlePromise: Promise<{ remove: () => Promise<void> }> | null = null
+    handlePromise = CapApp.addListener('backButton', () => {
+      // 1. Give topmost open SpringSheet / Lightbox / Settings subview first chance
+      const sheetEvent = new CustomEvent('tarz:back', { cancelable: true })
+      window.dispatchEvent(sheetEvent)
+      if (sheetEvent.defaultPrevented) return
+
+      // 2. Close Prompt overlay
+      if (overlayStateRef.current.promptOpen) {
+        setPromptRequest((prev) => {
+          prev?.resolve(null)
+          return null
+        })
+        return
+      }
+
+      // 3. Close Search overlay
+      if (overlayStateRef.current.searchOpen) {
+        setSearchOpen(false)
+        return
+      }
+
+      // 4. Exit Editor cleanly (flushing unsaved edits & discarding empty drafts)
+      if (overlayStateRef.current.openNoteId) {
+        const edEvent = new CustomEvent('tarz:editor-back', { cancelable: true })
+        window.dispatchEvent(edEvent)
+        if (!edEvent.defaultPrevented) {
+          setOpenNoteId(null)
+          window.location.hash = `#/${overlayStateRef.current.activeTab}`
+        }
+        return
+      }
+
+      // 5. Return from secondary tabs to Home root screen
+      if (overlayStateRef.current.activeTab !== 'home') {
+        setActiveTab('home')
+        setShowTrashInSettings(false)
+        setShowPluginsInSettings(false)
+        setShowCommandsInSettings(false)
+        setMultiSelectActive(false)
+        window.location.hash = '#/home'
+        return
+      }
+
+      // 6. Only minimize/exit when on Home root with nothing open
+      void CapApp.minimizeApp()
+    })
+
+    return () => {
+      void handlePromise?.then((h) => h.remove())
+    }
   }, [])
 
   // Quiet Smart Auto-Backup to Google Drive when enabled & token is valid

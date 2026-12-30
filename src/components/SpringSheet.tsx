@@ -26,8 +26,17 @@ export function SpringSheet({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
     }
+    const handleNativeBack = (e: Event) => {
+      if (e.defaultPrevented) return
+      e.preventDefault()
+      onClose()
+    }
     window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
+    window.addEventListener('tarz:back', handleNativeBack)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('tarz:back', handleNativeBack)
+    }
   }, [open, onClose])
 
   const handleDragEnd = (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {

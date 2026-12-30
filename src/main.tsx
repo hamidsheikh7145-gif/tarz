@@ -1,7 +1,23 @@
 import { Component, StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Capacitor } from '@capacitor/core'
 import './index.css'
 import App from './App.tsx'
+
+// Never register a service worker inside the native Capacitor Android WebView
+// (prevents stale cached assets when updating the APK).
+if (!Capacitor.isNativePlatform() && 'serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    const swUrl = `${import.meta.env.BASE_URL}sw.js`
+    void navigator.serviceWorker.register(swUrl).catch(() => {
+      // Ignore SW registration failures on unsupported/offline hosts
+    })
+  })
+} else if (Capacitor.isNativePlatform() && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.getRegistrations().then((regs) => {
+    for (const r of regs) void r.unregister()
+  })
+}
 
 interface ErrorBoundaryState {
   error: Error | null

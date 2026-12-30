@@ -13,6 +13,9 @@ import {
   type TaskItem,
   type VaultItem,
 } from '../db/database'
+import { Capacitor } from '@capacitor/core'
+import { Directory, Filesystem } from '@capacitor/filesystem'
+import { Share } from '@capacitor/share'
 import { parseFrontmatter } from './markdown'
 import { toDateKey } from './dates'
 import { getExtFromMime, getMimeFromFilename } from './media'
@@ -83,7 +86,43 @@ export function vaultItemToMarkdownFile(item: VaultItem, shelfName: string): str
   return frontmatter + item.review
 }
 
-export function triggerBlobDownload(blob: Blob, filename: string): void {
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : ''
+      const comma = result.indexOf(',')
+      resolve(comma >= 0 ? result.slice(comma + 1) : result)
+    }
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to encode backup file'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+export async function triggerBlobDownload(blob: Blob, filename: string): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    const base64Data = await blobToBase64(blob)
+    const written = await Filesystem.writeFile({
+      path: filename,
+      data: base64Data,
+      directory: Directory.Cache,
+    })
+    try {
+      await Share.share({
+        title: filename,
+        url: written.uri,
+        dialogTitle: `Save or share ${filename}`,
+      })
+    } catch (err) {
+      // User dismissing the Android share sheet is not an error
+      const msg = err instanceof Error ? err.message : String(err)
+      if (!/cancel|dismiss|abort/i.test(msg)) {
+        throw err
+      }
+    }
+    return
+  }
+
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -98,7 +137,7 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
 export function exportSingleNoteMarkdown(note: Note, folderName: string | null): void {
   const content = noteToMarkdownFile(note, folderName)
   const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' })
-  triggerBlobDownload(blob, `${slugifyFilename(note.title)}.md`)
+  void triggerBlobDownload(blob, `${slugifyFilename(note.title)}.md`)
 }
 
 export async function exportSelectedNotesZip(ids: string[]): Promise<number> {
@@ -124,7 +163,7 @@ export async function exportSelectedNotesZip(ids: string[]): Promise<number> {
     zip.file(candidate, noteToMarkdownFile(note, folderName))
   }
   const blob = await zip.generateAsync({ type: 'blob' })
-  triggerBlobDownload(blob, `tarz-selected-${notes.length}-${toDateKey(Date.now())}.zip`)
+  await triggerBlobDownload(blob, `tarz-selected-${notes.length}-${toDateKey(Date.now())}.zip`)
   return notes.length
 }
 
@@ -233,7 +272,7 @@ export async function exportAllNotesZip(): Promise<{
   mediaCount: number
 }> {
   const result = await buildBackupZipBlob()
-  triggerBlobDownload(result.blob, `tarz-backup-${toDateKey(Date.now())}.zip`)
+  await triggerBlobDownload(result.blob, `tarz-backup-${toDateKey(Date.now())}.zip`)
   return {
     noteCount: result.noteCount,
     taskCount: result.taskCount,
@@ -293,7 +332,7 @@ export async function exportFullJsonBackup(): Promise<{
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json;charset=utf-8',
   })
-  triggerBlobDownload(blob, `tarz-full-backup-${toDateKey(Date.now())}.json`)
+  await triggerBlobDownload(blob, `tarz-full-backup-${toDateKey(Date.now())}.json`)
   return {
     noteCount: notes.length,
     folderCount: folders.length,

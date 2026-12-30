@@ -29,8 +29,17 @@ export function ImageLightbox({ target, onClose }: ImageLightboxProps) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
     }
+    const onNativeBack = (e: Event) => {
+      if (e.defaultPrevented) return
+      e.preventDefault()
+      onClose()
+    }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('tarz:back', onNativeBack)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('tarz:back', onNativeBack)
+    }
   }, [target, onClose])
 
   return (

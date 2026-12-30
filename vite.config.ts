@@ -3,9 +3,11 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
-// Normalize base path so it always starts and ends with "/" (e.g. "/" locally, "/tarz/" on GitHub Pages)
-const rawBase = process.env.VITE_BASE_PATH || '/'
-const base = rawBase === './' ? './' : `/${rawBase.replace(/^\/+|\/+$/g, '')}/`.replace('//', '/')
+// Normalize base path so it works for local ("/"), GitHub Pages ("/tarz/"), and Capacitor ("./")
+const isCapacitorBuild = process.env.CAPACITOR_BUILD === '1'
+const rawBase = isCapacitorBuild ? './' : process.env.VITE_BASE_PATH || './'
+const base =
+  rawBase === './' ? './' : `/${rawBase.replace(/^\/+|\/+$/g, '')}/`.replace('//', '/')
 const manifestBase = base === './' ? './' : base
 
 export default defineConfig({
@@ -13,15 +15,19 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    VitePWA({
-      registerType: 'autoUpdate',
-      manifest: {
-        id: manifestBase,
-        name: 'Tarz',
-        short_name: 'Tarz',
-        description: 'A tactile minimalist, offline-first notes manager, vault, and task studio.',
-        start_url: manifestBase,
-        scope: manifestBase,
+    ...(isCapacitorBuild
+      ? []
+      : [
+          VitePWA({
+            registerType: 'autoUpdate',
+            injectRegister: false,
+            manifest: {
+              id: manifestBase,
+              name: 'Tarz',
+              short_name: 'Tarz',
+              description: 'A tactile minimalist, offline-first notes manager, vault, and task studio.',
+              start_url: manifestBase,
+              scope: manifestBase,
         display: 'standalone',
         orientation: 'portrait',
         background_color: '#F2F5F9',
@@ -64,7 +70,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
-        navigateFallback: `${base}index.html`,
+        navigateFallback: base === './' ? 'index.html' : `${base}index.html`,
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -85,6 +91,7 @@ export default defineConfig({
           },
         ],
       },
-    }),
+          }),
+        ]),
   ],
 })

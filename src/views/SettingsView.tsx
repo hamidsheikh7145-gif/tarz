@@ -116,6 +116,32 @@ export function SettingsView({
   const [storageStats, setStorageStats] = useState({ dataBytes: 0, mediaBytes: 0, mediaCount: 0 })
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  useEffect(() => {
+    if (!inTrash && !inPlugins && !inCommands) return
+    const onNativeBack = (e: Event) => {
+      if (e.defaultPrevented) return
+      e.preventDefault()
+      if (inCommands) {
+        setInCommands(false)
+        onBackFromCommands?.()
+      } else if (inPlugins) {
+        setInPlugins(false)
+        onBackFromPlugins?.()
+      } else if (inTrash) {
+        if (trashSelectMode) {
+          setTrashSelectMode(false)
+          setTrashSelectedIds(new Set())
+          onSelectModeChange?.(false)
+        } else {
+          setInTrash(false)
+          onBackFromTrash?.()
+        }
+      }
+    }
+    window.addEventListener('tarz:back', onNativeBack)
+    return () => window.removeEventListener('tarz:back', onNativeBack)
+  }, [inTrash, inPlugins, inCommands, trashSelectMode, onBackFromCommands, onBackFromPlugins, onBackFromTrash, onSelectModeChange])
+
   const setTrashSelect = (active: boolean) => {
     setTrashSelectMode(active)
     if (!active) setTrashSelectedIds(new Set())

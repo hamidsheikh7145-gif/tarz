@@ -415,11 +415,21 @@ export function EditorView({
     '--editor-ligatures': settings.ligatures ? 'common-ligatures' : 'none',
   } as React.CSSProperties
 
-  const handleBack = async () => {
+  const handleBack = useCallback(async () => {
     triggerHaptic(5, settings.haptics)
     await flushSave()
     onBack(latestRef.current)
-  }
+  }, [flushSave, onBack, settings.haptics])
+
+  useEffect(() => {
+    const onNativeEditorBack = (e: Event) => {
+      if (e.defaultPrevented) return
+      e.preventDefault()
+      void handleBack()
+    }
+    window.addEventListener('tarz:editor-back', onNativeEditorBack)
+    return () => window.removeEventListener('tarz:editor-back', onNativeEditorBack)
+  }, [handleBack])
 
   const insertTemplate = (text: string, label: string) => {
     editorRef.current?.insertText(text)
