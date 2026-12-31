@@ -7,6 +7,7 @@ import {
   FolderClosed,
   FolderInput,
   Hash,
+  Lock,
   Pencil,
   Pin,
   Plus,
@@ -32,6 +33,10 @@ interface FoldersViewProps {
   notes: Note[]
   folders: Folder[]
   settings: AppSettings
+  unlockedIds?: Set<string>
+  onRequestUnlock?: (id: string, label: string, onUnlocked: () => void) => void
+  onToggleNotePrivacyLock?: (note: Note) => void
+  onToggleFolderPrivacyLock?: (folder: Folder) => void
   onOpenNote: (id: string) => void
   onPinToggle: (note: Note) => void
   onRenameNote: (noteId: string, title: string) => void
@@ -53,6 +58,10 @@ export function FoldersView({
   notes,
   folders,
   settings,
+  unlockedIds,
+  onRequestUnlock,
+  onToggleNotePrivacyLock,
+  onToggleFolderPrivacyLock,
   onOpenNote,
   onPinToggle,
   onRenameNote,
@@ -355,6 +364,7 @@ export function FoldersView({
                   compact={settings.compactCards}
                   selectMode={selectMode}
                   selected={selectedIds.has(note.id)}
+                  privacyUnlocked={unlockedIds?.has(note.id) ?? false}
                   onToggleSelect={toggleSelectId}
                   onOpen={onOpenNote}
                   onPinToggle={onPinToggle}
@@ -393,6 +403,7 @@ export function FoldersView({
               <div className="grid grid-cols-2 gap-2.5">
                 {folders.map((folder) => {
                   const count = countsByFolder.get(folder.id) ?? 0
+                  const isFolderLocked = Boolean(folder.privacyLocked && !unlockedIds?.has(folder.id))
                   return (
                     <motion.div
                       key={folder.id}
@@ -401,6 +412,10 @@ export function FoldersView({
                       transition={SPRINGS.tap}
                       onClick={() => {
                         triggerHaptic(5, settings.haptics)
+                        if (isFolderLocked && onRequestUnlock) {
+                          onRequestUnlock(folder.id, folder.name, () => setSelectedFolderId(folder.id))
+                          return
+                        }
                         setSelectedFolderId(folder.id)
                       }}
                       onContextMenu={(e) => {
@@ -420,10 +435,28 @@ export function FoldersView({
                             color: folder.color,
                           }}
                         >
-                          <FolderClosed className="h-[18px] w-[18px]" strokeWidth={2} />
+                          {isFolderLocked ? (
+                            <Lock className="h-[17px] w-[17px]" strokeWidth={2} />
+                          ) : (
+                            <FolderClosed className="h-[18px] w-[18px]" strokeWidth={2} />
+                          )}
                         </span>
 
                         <div className="flex items-center -mr-1.5 -mt-1">
+                          {onToggleFolderPrivacyLock && (
+                            <button
+                              type="button"
+                              aria-label={folder.privacyLocked ? `Unlock ${folder.name}` : `Lock ${folder.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onToggleFolderPrivacyLock(folder)
+                              }}
+                              className="flex h-7 w-7 items-center justify-center rounded-full cursor-pointer"
+                              style={{ color: folder.privacyLocked ? 'var(--accent-coral)' : 'var(--ink-tertiary)' }}
+                            >
+                              <Lock className="h-3.5 w-3.5" strokeWidth={2} />
+                            </button>
+                          )}
                           <button
                             type="button"
                             aria-label={`Edit ${folder.name}`}
@@ -462,7 +495,7 @@ export function FoldersView({
                           className="text-[11.5px] font-medium tabular-nums"
                           style={{ color: 'var(--ink-secondary)' }}
                         >
-                          {count} {count === 1 ? 'note' : 'notes'}
+                          {isFolderLocked ? 'Locked' : `${count} ${count === 1 ? 'note' : 'notes'}`}
                         </div>
                       </div>
                     </motion.div>
@@ -649,6 +682,20 @@ export function FoldersView({
                 <Pencil className="h-4 w-4" />
                 Rename note
               </button>
+              {onToggleNotePrivacyLock && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleNotePrivacyLock(actionNote)
+                    setActionNote(null)
+                  }}
+                  className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                  style={{ color: 'var(--ink-primary)' }}
+                >
+                  <Lock className="h-4 w-4" />
+                  {actionNote.privacyLocked ? 'Unlock note (PIN)' : 'Lock note (PIN)'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {

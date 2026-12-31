@@ -85,6 +85,7 @@ export interface Folder {
   id: string
   name: string
   color: string
+  privacyLocked?: boolean
   createdAt: number
   order: number
 }
@@ -102,6 +103,9 @@ export interface Note {
   archived: boolean
   deletedAt: number | null
   locked: boolean
+  privacyLocked?: boolean
+  lastScrollTop?: number
+  lastCursorPos?: number
   manuscriptMode?: boolean
   bookIndent?: boolean
   dropCap?: boolean
@@ -159,6 +163,7 @@ export interface Shelf {
   icon?: string
   order: number
   isBuiltIn?: boolean
+  privacyLocked?: boolean
   createdAt: number
 }
 
@@ -241,6 +246,9 @@ export interface AppSettings {
   gdriveKeepLatest5?: boolean
   gdriveLastBackupAt?: number
   gdriveLastDataHash?: string
+  lastBackupAt?: number
+  backupReminderDismissedAt?: number
+  pinHash?: string
   fluidBoost?: boolean
   lastHighlightColor?: HighlightColorId
   viewMode: 'list' | 'grid'

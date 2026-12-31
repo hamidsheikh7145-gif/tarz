@@ -26,6 +26,7 @@ import {
   ensureDatabaseSeeded,
   ensureDefaultShelvesSeeded,
   permanentlyDeleteNote,
+  requestPersistentStorage,
   restoreNote,
   softDeleteNote,
   toggleTask,
@@ -37,7 +38,9 @@ import {
   upsertVaultItem,
   type AppSettings,
   type CommandRecord,
+  type Folder,
   type Note,
+  type Shelf,
   type VaultItem,
 } from './db/database'
 import { ensureDefaultCommandsSeeded } from './commands/starters'
@@ -52,7 +55,9 @@ import { revokeAllMediaUrls } from './lib/media'
 import { VIEW_TRANSITION } from './lib/motion'
 import { triggerHaptic } from './lib/haptics'
 import { ensureBuiltInPluginsSeeded, pluginManager } from './plugins/manager'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { FloatingDock, type DockTab } from './components/FloatingDock'
+import { PinKeypadSheet } from './components/PinKeypadSheet'
 import { SearchOverlay } from './components/SearchOverlay'
 import { Toast, type ToastMessage } from './components/Toast'
 import {
@@ -92,6 +97,13 @@ export function App() {
   const [multiSelectActive, setMultiSelectActive] = useState(false)
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const [promptRequest, setPromptRequest] = useState<ActivePromptRequest | null>(null)
+  const [unlockedIds, setUnlockedIds] = useState<Set<string>>(new Set())
+  const [pinGate, setPinGate] = useState<{
+    id: string
+    label: string
+    onUnlocked: () => void
+  } | null>(null)
+  const [pinSetupPending, setPinSetupPending] = useState<(() => void) | null>(null)
 
   const toastTimerRef = useRef<number | null>(null)
   const newEmptyNoteIdsRef = useRef<Set<string>>(new Set())
@@ -99,6 +111,7 @@ export function App() {
 
   // Seed IndexedDB, built-in plugins, default Vault shelves, and starter commands safely
   useEffect(() => {
+    void requestPersistentStorage()
     void ensureDatabaseSeeded()
       .then(() => ensureBuiltInPluginsSeeded())
       .then(() => ensureDefaultShelvesSeeded())
@@ -126,6 +139,29 @@ export function App() {
         }
         setReady(true)
       })
+  }, [])
+
+  // Auto-relock privacy-locked items whenever app moves to background
+  useEffect(() => {
+    const relockAll = () => {
+      setUnlockedIds((prev) => (prev.size > 0 ? new Set() : prev))
+    }
+    const onVis = () => {
+      if (document.hidden) relockAll()
+    }
+    document.addEventListener('visibilitychange', onVis)
+    let capHandle: { remove: () => Promise<void> } | null = null
+    if (Capacitor.isNativePlatform()) {
+      void CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (!isActive) relockAll()
+      }).then((h) => {
+        capHandle = h
+      })
+    }
+    return () => {
+      document.removeEventListener('visibilitychange', onVis)
+      void capHandle?.remove()
+    }
   }, [])
 
   // Revoke any cached blob objectURLs when the app unmounts
@@ -366,10 +402,108 @@ export function App() {
     [commandBridge, showToast]
   )
 
-  const handleOpenNote = useCallback((id: string) => {
-    setOpenNoteId(id)
-    window.location.hash = `#/note/${id}`
-  }, [])
+  const handleRequestUnlock = useCallback(
+    (id: string, label: string, onUnlocked: () => void) => {
+      if (!settingsRef.current.pinHash || unlockedIds.has(id)) {
+        onUnlocked()
+        return
+      }
+      setPinGate({ id, label, onUnlocked })
+    },
+    [unlockedIds]
+  )
+
+  const handleToggleNotePrivacyLock = useCallback(
+    (note: Note) => {
+      const next = !note.privacyLocked
+      if (next && !settingsRef.current.pinHash) {
+        setPinSetupPending(() => () => {
+          void updateNote(note.id, { privacyLocked: true })
+          showToast('PIN set & note locked')
+        })
+        return
+      }
+      if (!next && settingsRef.current.pinHash && !unlockedIds.has(note.id)) {
+        handleRequestUnlock(note.id, note.title || 'Note', () => {
+          void updateNote(note.id, { privacyLocked: false })
+          showToast('Note unlocked')
+        })
+        return
+      }
+      void updateNote(note.id, { privacyLocked: next })
+      if (!next) {
+        setUnlockedIds((prev) => {
+          const copy = new Set(prev)
+          copy.delete(note.id)
+          return copy
+        })
+      }
+      showToast(next ? 'Note locked with PIN' : 'Note lock removed')
+    },
+    [handleRequestUnlock, showToast, unlockedIds]
+  )
+
+  const handleToggleFolderPrivacyLock = useCallback(
+    (folder: Folder) => {
+      const next = !folder.privacyLocked
+      if (next && !settingsRef.current.pinHash) {
+        setPinSetupPending(() => () => {
+          void updateFolder(folder.id, { privacyLocked: true })
+          showToast('PIN set & folder locked')
+        })
+        return
+      }
+      if (!next && settingsRef.current.pinHash && !unlockedIds.has(folder.id)) {
+        handleRequestUnlock(folder.id, folder.name, () => {
+          void updateFolder(folder.id, { privacyLocked: false })
+          showToast('Folder unlocked')
+        })
+        return
+      }
+      void updateFolder(folder.id, { privacyLocked: next })
+      showToast(next ? 'Folder locked with PIN' : 'Folder lock removed')
+    },
+    [handleRequestUnlock, showToast, unlockedIds]
+  )
+
+  const handleToggleShelfPrivacyLock = useCallback(
+    (shelf: Shelf) => {
+      const next = !shelf.privacyLocked
+      if (next && !settingsRef.current.pinHash) {
+        setPinSetupPending(() => () => {
+          void updateShelf(shelf.id, { privacyLocked: true })
+          showToast('PIN set & shelf locked')
+        })
+        return
+      }
+      if (!next && settingsRef.current.pinHash && !unlockedIds.has(shelf.id)) {
+        handleRequestUnlock(shelf.id, shelf.name, () => {
+          void updateShelf(shelf.id, { privacyLocked: false })
+          showToast('Shelf unlocked')
+        })
+        return
+      }
+      void updateShelf(shelf.id, { privacyLocked: next })
+      showToast(next ? 'Shelf locked with PIN' : 'Shelf lock removed')
+    },
+    [handleRequestUnlock, showToast, unlockedIds]
+  )
+
+  const handleOpenNote = useCallback(
+    (id: string) => {
+      const target = notes.find((n) => n.id === id)
+      if (target?.privacyLocked && settingsRef.current.pinHash && !unlockedIds.has(id)) {
+        handleRequestUnlock(id, target.title || 'Locked note', () => {
+          setOpenNoteId(id)
+          window.location.hash = `#/note/${id}`
+        })
+        return
+      }
+      setOpenNoteId(id)
+      window.location.hash = `#/note/${id}`
+    },
+    [handleRequestUnlock, notes, unlockedIds]
+  )
 
   const handleTabChange = useCallback((tab: DockTab) => {
     setActiveTab(tab)
@@ -617,6 +751,17 @@ export function App() {
     [openNoteId, notes]
   )
 
+  const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000
+  const lastBackupTimestamp = Math.max(settings.lastBackupAt ?? 0, settings.gdriveLastBackupAt ?? 0)
+  const dismissedRecently =
+    typeof settings.backupReminderDismissedAt === 'number' &&
+    Date.now() - settings.backupReminderDismissedAt < SEVEN_DAYS_MS
+  const showBackupReminder =
+    !dismissedRecently &&
+    notes.filter((n) => n.deletedAt === null).length > 0 &&
+    lastBackupTimestamp > 0 &&
+    Date.now() - lastBackupTimestamp > SEVEN_DAYS_MS
+
   if (!ready) {
     return (
       <div
@@ -632,6 +777,7 @@ export function App() {
   }
 
   return (
+    <ErrorBoundary label="Tarz">
     <MotionConfig reducedMotion="user">
       <div
         className="relative mx-auto min-h-[100dvh] w-full max-w-[440px] overflow-x-clip"
@@ -641,11 +787,18 @@ export function App() {
           <AnimatePresence mode="wait" initial={false}>
             {activeTab === 'home' && (
               <motion.div key="view-home" {...VIEW_TRANSITION}>
+                <ErrorBoundary label="Home">
                 <HomeView
                   notes={notes}
                   folders={folders}
                   openTaskCount={openTaskCount}
                   settings={settings}
+                  unlockedIds={unlockedIds}
+                  showBackupReminder={showBackupReminder}
+                  onOpenBackup={() => handleTabChange('settings')}
+                  onDismissBackupReminder={() =>
+                    void updateSettings({ backupReminderDismissedAt: Date.now() })
+                  }
                   onOpenNote={handleOpenNote}
                   onCreateNote={(tpl) => void handleCreateNote(tpl ?? 'note')}
                   onToggleViewMode={() =>
@@ -658,6 +811,7 @@ export function App() {
                     triggerHaptic(7, settings.haptics)
                     void updateNote(n.id, { pinned: !n.pinned })
                   }}
+                  onTogglePrivacyLock={handleToggleNotePrivacyLock}
                   onRenameNote={(noteId, title) => {
                     void updateNote(noteId, { title })
                     showToast('Renamed')
@@ -696,15 +850,21 @@ export function App() {
                   onOpenFoldersTab={() => handleTabChange('folders')}
                   onToast={(m) => showToast(m)}
                 />
+                </ErrorBoundary>
               </motion.div>
             )}
 
             {activeTab === 'folders' && (
               <motion.div key="view-folders" {...VIEW_TRANSITION}>
+                <ErrorBoundary label="Folders">
                 <FoldersView
                   notes={notes}
                   folders={folders}
                   settings={settings}
+                  unlockedIds={unlockedIds}
+                  onRequestUnlock={handleRequestUnlock}
+                  onToggleNotePrivacyLock={handleToggleNotePrivacyLock}
+                  onToggleFolderPrivacyLock={handleToggleFolderPrivacyLock}
                   onOpenNote={handleOpenNote}
                   onPinToggle={(n) => {
                     triggerHaptic(7, settings.haptics)
@@ -739,11 +899,13 @@ export function App() {
                   }}
                   onToast={(m) => showToast(m)}
                 />
+                </ErrorBoundary>
               </motion.div>
             )}
 
             {activeTab === 'vault' && (
               <motion.div key={`view-vault-${vaultInitialSubTab}`} {...VIEW_TRANSITION}>
+                <ErrorBoundary label="Vault">
                 <Suspense fallback={<ViewFallback />}>
                   <VaultView
                     notes={notes}
@@ -752,6 +914,9 @@ export function App() {
                     vaultItems={vaultItems}
                     vaultCommands={vaultCommands}
                     settings={settings}
+                    unlockedIds={unlockedIds}
+                    onRequestUnlock={handleRequestUnlock}
+                    onToggleShelfPrivacyLock={handleToggleShelfPrivacyLock}
                     initialSubTab={vaultInitialSubTab}
                     openVaultItemId={openVaultItemId}
                     onClearOpenVaultItem={() => setOpenVaultItemId(null)}
@@ -792,6 +957,7 @@ export function App() {
                     onToast={(t) => showToast(t)}
                   />
                 </Suspense>
+                </ErrorBoundary>
               </motion.div>
             )}
 
@@ -800,6 +966,7 @@ export function App() {
                 key={`view-settings-${showTrashInSettings ? 'trash' : showPluginsInSettings ? 'plugins' : showCommandsInSettings ? 'commands' : 'main'}`}
                 {...VIEW_TRANSITION}
               >
+                <ErrorBoundary label="Settings">
                 <Suspense fallback={<ViewFallback />}>
                   <SettingsView
                     notes={notes}
@@ -845,6 +1012,7 @@ export function App() {
                     onToast={(t) => showToast(t)}
                   />
                 </Suspense>
+                </ErrorBoundary>
               </motion.div>
             )}
           </AnimatePresence>
@@ -869,6 +1037,13 @@ export function App() {
         {/* Code-Split Full-Screen Note Editor */}
         <AnimatePresence>
           {activeNote && (
+            <ErrorBoundary
+              label="Editor"
+              onReset={() => {
+                setOpenNoteId(null)
+                window.location.hash = `#/${activeTab}`
+              }}
+            >
             <Suspense fallback={<ViewFallback />}>
               <EditorView
                 key={activeNote.id}
@@ -896,6 +1071,7 @@ export function App() {
                 onToast={(t, opts) => showToast(t, opts)}
               />
             </Suspense>
+            </ErrorBoundary>
           )}
         </AnimatePresence>
 
@@ -914,6 +1090,45 @@ export function App() {
           onClose={() => setPromptRequest(null)}
         />
 
+        {/* Privacy PIN Unlock Sheet */}
+        <PinKeypadSheet
+          open={pinGate !== null}
+          mode="unlock"
+          title={pinGate ? `Unlock “${pinGate.label}”` : 'Enter PIN'}
+          expectedHash={settings.pinHash}
+          haptics={settings.haptics}
+          onSuccess={() => {
+            if (!pinGate) return
+            const gate = pinGate
+            setUnlockedIds((prev) => {
+              const next = new Set(prev)
+              next.add(gate.id)
+              return next
+            })
+            setPinGate(null)
+            gate.onUnlocked()
+          }}
+          onClose={() => setPinGate(null)}
+        />
+
+        {/* First-Time Privacy PIN Setup Sheet (when locking an item without a PIN yet) */}
+        <PinKeypadSheet
+          open={pinSetupPending !== null}
+          mode="setup"
+          title="Set Privacy PIN"
+          subtitle="Create a 4-digit PIN before locking items"
+          haptics={settings.haptics}
+          onSuccess={(newHash) => {
+            if (newHash) {
+              void updateSettings({ pinHash: newHash })
+              const cb = pinSetupPending
+              setPinSetupPending(null)
+              cb?.()
+            }
+          }}
+          onClose={() => setPinSetupPending(null)}
+        />
+
         {/* Undo / Feedback Toast Pill */}
         <Toast
           toast={toast}
@@ -922,6 +1137,7 @@ export function App() {
         />
       </div>
     </MotionConfig>
+    </ErrorBoundary>
   )
 }
 

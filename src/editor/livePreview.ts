@@ -369,7 +369,6 @@ const headingLineDecos = {
 
 const quoteLineDeco = Decoration.line({ class: 'tarz-cm-quote' })
 const sceneBreakLineDeco = Decoration.line({ class: 'tarz-cm-scenebreak' })
-const indentedBlockLineDeco = Decoration.line({ class: 'tarz-cm-indented-block' })
 const noIndentLineDeco = Decoration.line({ class: 'tarz-cm-no-indent' })
 const dropCapLineDeco = Decoration.line({ class: 'tarz-cm-dropcap tarz-cm-no-indent' })
 const calloutLineDecos: Record<string, Decoration> = {
@@ -563,40 +562,33 @@ function buildDecorations(view: EditorView, opts: LivePreviewOptions): Decoratio
         }
       }
 
-      // 4-space indented standalone block (NOT a list or task item)
+      // Structural 4-space indentation (ALWAYS active even when cursor is on the line — zero horizontal jump)
       const isListOrTask = /^\s*([-*]\s+|\d+\.\s+)/.test(text)
       const indentSpacesMatch = text.match(/^( {4,})/)
-      if (indentSpacesMatch && !isListOrTask && !text.trimStart().startsWith('>')) {
-        entries.push({ from: line.from, to: line.from, deco: indentedBlockLineDeco, priority: 0 })
-        if (!isLineFocused) {
-          entries.push({
-            from: line.from,
-            to: line.from + indentSpacesMatch[1].length,
-            deco: hideDeco,
-            priority: 1,
-          })
-        } else {
-          entries.push({
-            from: line.from,
-            to: line.from + indentSpacesMatch[1].length,
-            deco: mutedMarkerDeco,
-            priority: 1,
-          })
-        }
-        afterBreakOrHeading = true
-        allowDropCap = false
-      } else if (isListOrTask && indentSpacesMatch) {
-        // Visually nest 4-space indented lists / tasks
+      if (indentSpacesMatch && !text.trimStart().startsWith('>')) {
         const levels = Math.min(4, Math.floor(indentSpacesMatch[1].length / 4))
+        const consumedSpaces = levels * 4
         entries.push({
           from: line.from,
           to: line.from,
           deco: Decoration.line({
-            class: 'tarz-cm-no-indent',
-            attributes: { style: `padding-left: ${levels * 1.5}em` },
+            class: isListOrTask ? 'tarz-cm-no-indent tarz-cm-nested-line' : 'tarz-cm-no-indent tarz-cm-nested-line tarz-cm-nested-subtext',
+            attributes: {
+              style: `padding-left: ${levels * 24}px;`,
+              'data-indent-level': String(levels),
+            },
           }),
           priority: 0,
         })
+        // Collapse the consumed 4-space indent characters uniformly whether focused or not (zero jump)
+        entries.push({
+          from: line.from,
+          to: line.from + consumedSpaces,
+          deco: Decoration.mark({ class: 'tarz-cm-indent-spaces' }),
+          priority: 1,
+        })
+        afterBreakOrHeading = false
+        allowDropCap = false
       }
 
       // Task checkboxes (- [ ] / - [x])

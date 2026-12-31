@@ -6,6 +6,7 @@ import {
   FolderInput,
   LayoutGrid,
   List,
+  Lock,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -50,6 +51,9 @@ interface VaultViewProps {
   vaultItems: VaultItem[]
   vaultCommands: CommandRecord[]
   settings: AppSettings
+  unlockedIds?: Set<string>
+  onRequestUnlock?: (id: string, label: string, onUnlocked: () => void) => void
+  onToggleShelfPrivacyLock?: (shelf: Shelf) => void
   initialSubTab?: 'collections' | 'todos'
   openVaultItemId?: string | null
   onClearOpenVaultItem?: () => void
@@ -99,6 +103,9 @@ export function VaultView({
   vaultItems,
   vaultCommands,
   settings,
+  unlockedIds,
+  onRequestUnlock,
+  onToggleShelfPrivacyLock,
   initialSubTab = 'collections',
   openVaultItemId,
   onClearOpenVaultItem,
@@ -195,7 +202,11 @@ export function VaultView({
 
   const filteredVault = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
+    const lockedShelfIds = new Set(
+      shelves.filter((s) => s.privacyLocked && !unlockedIds?.has(s.id)).map((s) => s.id)
+    )
     const list = vaultItems.filter((item) => {
+      if (selectedShelfId === 'all' && lockedShelfIds.has(item.shelfId)) return false
       if (selectedShelfId !== 'all' && item.shelfId !== selectedShelfId) return false
       if (statusFilter !== 'all' && item.status !== statusFilter) return false
       if (tagFilter && !item.tags.includes(tagFilter)) return false
@@ -389,13 +400,18 @@ export function VaultView({
 
               {shelves.map((shelf) => {
                 const active = selectedShelfId === shelf.id
-                const Icon = getCommandIcon(shelf.icon)
+                const isShelfLocked = Boolean(shelf.privacyLocked && !unlockedIds?.has(shelf.id))
+                const Icon = isShelfLocked ? Lock : getCommandIcon(shelf.icon)
                 return (
                   <button
                     key={shelf.id}
                     type="button"
                     onClick={() => {
                       triggerHaptic(5, settings.haptics)
+                      if (isShelfLocked && onRequestUnlock) {
+                        onRequestUnlock(shelf.id, shelf.name, () => setSelectedShelfId(shelf.id))
+                        return
+                      }
                       setSelectedShelfId(shelf.id)
                     }}
                     className="relative inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer"
@@ -827,6 +843,22 @@ export function VaultView({
 
             {activeShelf && (
               <>
+                {onToggleShelfPrivacyLock && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuSheetOpen(false)
+                      onToggleShelfPrivacyLock(activeShelf)
+                    }}
+                    className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                    style={{ color: 'var(--ink-primary)' }}
+                  >
+                    <Lock className="h-[16px] w-[16px] shrink-0" style={{ color: activeShelf.privacyLocked ? 'var(--accent-coral)' : 'var(--ink-secondary)' }} />
+                    <span className="truncate">
+                      {activeShelf.privacyLocked ? `Unlock “${activeShelf.name}” (PIN)` : `Lock “${activeShelf.name}” (PIN)`}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

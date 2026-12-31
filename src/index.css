@@ -555,6 +555,20 @@ html[data-fluid-boost="true"] .tarz-hero-card {
   padding: 2px 10px 2px 12px !important;
   text-indent: 0 !important;
 }
+.tarz-cm-nested-line {
+  position: relative;
+  border-left: 2px solid var(--border-strong);
+  margin-left: 4px;
+  text-indent: 0 !important;
+}
+.tarz-cm-nested-subtext {
+  color: var(--ink-secondary);
+}
+.tarz-cm-indent-spaces {
+  font-size: 0 !important;
+  letter-spacing: 0 !important;
+  line-height: 0 !important;
+}
 .tarz-cm-callout {
   border-left: 3px solid var(--accent-coral);
   background-color: var(--bg-recessed);

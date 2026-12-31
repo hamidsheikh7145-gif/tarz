@@ -66,6 +66,8 @@ interface TarzCodeEditorProps {
   noteKey: string
   mode: EditorMode
   autoPair: boolean
+  initialCursorPos?: number
+  onCursorChange?: (pos: number) => void
   manuscriptMode?: boolean
   bookIndent?: boolean
   dropCap?: boolean
@@ -90,6 +92,8 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
       noteKey,
       mode,
       autoPair,
+      initialCursorPos,
+      onCursorChange,
       manuscriptMode = false,
       bookIndent = false,
       dropCap = false,
@@ -111,6 +115,8 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
     const hostRef = useRef<HTMLDivElement>(null)
     const viewRef = useRef<EditorView | null>(null)
     const onChangeRef = useRef(onChange)
+    const onCursorRef = useRef(onCursorChange)
+    const cursorTimerRef = useRef<number | null>(null)
     const onHistoryRef = useRef(onHistoryChange)
     const onCheckboxRef = useRef(onCheckboxToggle)
     const onImageClickRef = useRef(onImageClick)
@@ -121,6 +127,7 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
     const internalUpdateRef = useRef(false)
 
     onChangeRef.current = onChange
+    onCursorRef.current = onCursorChange
     onHistoryRef.current = onHistoryChange
     onCheckboxRef.current = onCheckboxToggle
     onImageClickRef.current = onImageClick
@@ -218,8 +225,14 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
         },
       })
 
+      const safeAnchor =
+        typeof initialCursorPos === 'number'
+          ? Math.max(0, Math.min(value.length, initialCursorPos))
+          : 0
+
       const state = EditorState.create({
         doc: value,
+        selection: EditorSelection.cursor(safeAnchor),
         extensions: [
           history({ minDepth: 100 }),
           keymap.of([...historyKeymap, ...defaultKeymap]),
@@ -249,6 +262,15 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
                 redoDepth(update.state) > 0
               )
               checkWikiAutocomplete(update.state)
+              if (onCursorRef.current) {
+                const head = update.state.selection.main.head
+                if (cursorTimerRef.current !== null) {
+                  window.clearTimeout(cursorTimerRef.current)
+                }
+                cursorTimerRef.current = window.setTimeout(() => {
+                  onCursorRef.current?.(head)
+                }, 600)
+              }
             }
           }),
         ],
@@ -259,6 +281,10 @@ export const TarzCodeEditor = forwardRef<TarzCodeEditorHandle, TarzCodeEditorPro
       onHistoryRef.current?.(undoDepth(state) > 0, redoDepth(state) > 0)
 
       return () => {
+        if (cursorTimerRef.current !== null) {
+          window.clearTimeout(cursorTimerRef.current)
+          cursorTimerRef.current = null
+        }
         onWikiTriggerRef.current?.(null)
         view.destroy()
         viewRef.current = null

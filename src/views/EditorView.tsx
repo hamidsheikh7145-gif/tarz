@@ -134,6 +134,7 @@ export function EditorView({
   const editorRef = useRef<TarzCodeEditorHandle>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const saveTimerRef = useRef<number | null>(null)
+  const scrollSaveTimerRef = useRef<number | null>(null)
   const dirtyRef = useRef(false)
   const latestRef = useRef({ title: note.title, body: note.body })
 
@@ -220,6 +221,10 @@ export function EditorView({
     return () => {
       document.removeEventListener('visibilitychange', onHide)
       window.removeEventListener('pagehide', onHide)
+      if (scrollSaveTimerRef.current !== null) {
+        window.clearTimeout(scrollSaveTimerRef.current)
+        scrollSaveTimerRef.current = null
+      }
       void flushSave()
     }
   }, [flushSave])
@@ -772,7 +777,31 @@ export function EditorView({
         <motion.div
           animate={{ scale: aaOpen || folderPickerOpen || templatesOpen || imageSheetOpen || youtubeSheetOpen ? 0.97 : 1 }}
           transition={SPRINGS.sheet}
-          onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 10)}
+          ref={(el) => {
+            if (el && el.dataset.restoredFor !== note.id) {
+              el.dataset.restoredFor = note.id
+              if (typeof note.lastScrollTop === 'number' && note.lastScrollTop > 0) {
+                requestAnimationFrame(() => {
+                  el.scrollTop = note.lastScrollTop ?? 0
+                })
+              } else {
+                el.scrollTop = 0
+              }
+            }
+          }}
+          onScroll={(e) => {
+            const st = e.currentTarget.scrollTop
+            setScrolled(st > 10)
+            if (mode === 'read' && document.activeElement instanceof HTMLElement) {
+              document.activeElement.blur()
+            }
+            if (scrollSaveTimerRef.current !== null) {
+              window.clearTimeout(scrollSaveTimerRef.current)
+            }
+            scrollSaveTimerRef.current = window.setTimeout(() => {
+              void onSaveNote(note.id, { lastScrollTop: Math.round(st) })
+            }, 600)
+          }}
           className="flex-1 overflow-y-auto no-scrollbar px-5 pt-3 pb-[156px]"
           style={{ transformOrigin: 'top center' }}
         >
@@ -926,6 +955,8 @@ export function EditorView({
             value={body}
             mode={note.locked ? 'read' : mode}
             autoPair={settings.autoPairMarkdown}
+            initialCursorPos={note.lastCursorPos}
+            onCursorChange={(pos) => void onSaveNote(note.id, { lastCursorPos: pos })}
             manuscriptMode={Boolean(note.manuscriptMode)}
             bookIndent={Boolean(note.bookIndent)}
             dropCap={Boolean(note.dropCap)}

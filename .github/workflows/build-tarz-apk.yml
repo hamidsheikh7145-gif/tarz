@@ -2,8 +2,20 @@ name: Build Tarz Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish permanent GitHub Release with Tarz-<tag>.apk attached'
+        required: false
+        type: boolean
+        default: false
+      release_tag:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: false
+        type: string
+        default: 'v1.0.0'
   push:
     branches: ['main']
+    tags: ['v*']
     paths:
       - 'src/**'
       - 'public/**'
@@ -14,6 +26,9 @@ on:
       - 'capacitor.config.ts'
       - 'android/**'
       - '.github/workflows/build-tarz-apk.yml'
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -72,9 +87,38 @@ jobs:
         if: always()
         run: rm -f android/app/tarz-personal.jks
 
+      - name: Determine release tag and copy versioned APK
+        id: release_meta
+        run: |
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            PUBLISH="true"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.publish_release }}" == "true" ]]; then
+            TAG="${{ inputs.release_tag }}"
+            PUBLISH="true"
+          else
+            TAG="dev"
+            PUBLISH="false"
+          fi
+          APK_OUT="Tarz-${TAG}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$APK_OUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "apk_file=$APK_OUT" >> "$GITHUB_OUTPUT"
+
       - name: Upload Tarz-APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Tarz-APK
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+      - name: Publish Permanent GitHub Release
+        if: steps.release_meta.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: Tarz ${{ steps.release_meta.outputs.tag }}
+          generate_release_notes: true
+          make_latest: true
+          files: ${{ steps.release_meta.outputs.apk_file }}

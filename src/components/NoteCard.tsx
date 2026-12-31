@@ -15,6 +15,7 @@ interface NoteCardProps {
   compact?: boolean
   selectMode?: boolean
   selected?: boolean
+  privacyUnlocked?: boolean
   haptics?: boolean
   onOpen: (id: string) => void
   onPinToggle?: (note: Note) => void
@@ -29,13 +30,15 @@ export const NoteCard = memo(function NoteCard({
   compact = false,
   selectMode = false,
   selected = false,
+  privacyUnlocked = false,
   haptics = true,
   onOpen,
   onMore,
   onToggleSelect,
 }: NoteCardProps) {
-  const preview = stripMarkdownForPreview(note.body)
-  const progress = getChecklistProgress(note.body)
+  const isPrivacyMasked = Boolean(note.privacyLocked && !privacyUnlocked)
+  const preview = isPrivacyMasked ? '' : stripMarkdownForPreview(note.body)
+  const progress = isPrivacyMasked ? { done: 0, total: 0 } : getChecklistProgress(note.body)
   const displayTitle = note.title.trim() || 'Untitled note'
   const isGrid = viewMode === 'grid'
 
@@ -60,8 +63,8 @@ export const NoteCard = memo(function NoteCard({
   }
 
   // Max 2 unified TagChips on card (+N pill if more)
-  const visibleTags = note.tags.slice(0, 2)
-  const overflowTagCount = Math.max(0, note.tags.length - visibleTags.length)
+  const visibleTags = isPrivacyMasked ? [] : note.tags.slice(0, 2)
+  const overflowTagCount = isPrivacyMasked ? 0 : Math.max(0, note.tags.length - visibleTags.length)
 
   return (
     <motion.article
@@ -118,10 +121,10 @@ export const NoteCard = memo(function NoteCard({
             >
               {displayTitle}
             </h3>
-            {note.locked && (
+            {(note.locked || isPrivacyMasked) && (
               <Lock
-                className="h-3.5 w-3.5 shrink-0 opacity-55"
-                style={{ color: 'var(--ink-secondary)' }}
+                className="h-3.5 w-3.5 shrink-0 opacity-65"
+                style={{ color: isPrivacyMasked ? 'var(--accent-coral)' : 'var(--ink-secondary)' }}
                 strokeWidth={2}
               />
             )}
@@ -143,14 +146,14 @@ export const NoteCard = memo(function NoteCard({
           )}
         </div>
 
-        {!compact && preview && (
+        {!compact && (isPrivacyMasked || preview) && (
           <p
             className={`selectable-text mt-1.5 text-[13.5px] leading-[1.48] break-words ${
               isGrid ? 'line-clamp-3' : 'line-clamp-2'
             }`}
-            style={{ color: 'var(--ink-secondary)' }}
+            style={{ color: isPrivacyMasked ? 'var(--ink-tertiary)' : 'var(--ink-secondary)', fontStyle: isPrivacyMasked ? 'italic' : 'normal' }}
           >
-            {preview}
+            {isPrivacyMasked ? 'Locked content' : preview}
           </p>
         )}
       </div>

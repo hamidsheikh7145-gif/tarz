@@ -264,6 +264,62 @@ export async function buildBackupZipBlob(): Promise<{
   }
 }
 
+function formatBackupFilename(prefix = 'tarz-backup'): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${prefix}-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.zip`
+}
+
+async function markBackupTimestamp(): Promise<void> {
+  try {
+    await db.settings.update('preferences', { lastBackupAt: Date.now() })
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function saveBackupToPhoneDocuments(): Promise<{
+  location: string
+  noteCount: number
+}> {
+  const result = await buildBackupZipBlob()
+  const filename = formatBackupFilename('tarz-backup')
+
+  if (Capacitor.isNativePlatform()) {
+    const base64Data = await blobToBase64(result.blob)
+    try {
+      await Filesystem.writeFile({
+        path: `Tarz-Backups/${filename}`,
+        data: base64Data,
+        directory: Directory.Documents,
+        recursive: true,
+      })
+      await markBackupTimestamp()
+      return {
+        location: `Documents/Tarz-Backups/${filename}`,
+        noteCount: result.noteCount,
+      }
+    } catch {
+      // Fallback cleanly to Share sheet if Documents directory is restricted
+      await triggerBlobDownload(result.blob, filename)
+      await markBackupTimestamp()
+      return { location: 'Share sheet', noteCount: result.noteCount }
+    }
+  }
+
+  await triggerBlobDownload(result.blob, filename)
+  await markBackupTimestamp()
+  return { location: filename, noteCount: result.noteCount }
+}
+
+export async function shareBackupToDrive(): Promise<{ noteCount: number }> {
+  const result = await buildBackupZipBlob()
+  const filename = formatBackupFilename('tarz-backup')
+  await triggerBlobDownload(result.blob, filename)
+  await markBackupTimestamp()
+  return { noteCount: result.noteCount }
+}
+
 export async function exportAllNotesZip(): Promise<{
   noteCount: number
   taskCount: number
@@ -272,7 +328,8 @@ export async function exportAllNotesZip(): Promise<{
   mediaCount: number
 }> {
   const result = await buildBackupZipBlob()
-  await triggerBlobDownload(result.blob, `tarz-backup-${toDateKey(Date.now())}.zip`)
+  await triggerBlobDownload(result.blob, formatBackupFilename('tarz-backup'))
+  await markBackupTimestamp()
   return {
     noteCount: result.noteCount,
     taskCount: result.taskCount,
@@ -333,6 +390,7 @@ export async function exportFullJsonBackup(): Promise<{
     type: 'application/json;charset=utf-8',
   })
   await triggerBlobDownload(blob, `tarz-full-backup-${toDateKey(Date.now())}.json`)
+  await markBackupTimestamp()
   return {
     noteCount: notes.length,
     folderCount: folders.length,

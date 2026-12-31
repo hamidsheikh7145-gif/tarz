@@ -9,6 +9,7 @@ import {
   FolderInput,
   LayoutGrid,
   List,
+  Lock,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -38,11 +39,16 @@ interface HomeViewProps {
   folders: Folder[]
   openTaskCount: number
   settings: AppSettings
+  unlockedIds?: Set<string>
+  showBackupReminder?: boolean
+  onOpenBackup?: () => void
+  onDismissBackupReminder?: () => void
   onOpenNote: (id: string) => void
   onCreateNote: (template?: 'note' | 'checklist') => void
   onToggleViewMode: () => void
   onChangeSort: (sort: HomeSortId) => void
   onPinToggle: (note: Note) => void
+  onTogglePrivacyLock?: (note: Note) => void
   onRenameNote: (noteId: string, title: string) => void
   onArchiveToggle: (note: Note) => void
   onDuplicate: (note: Note) => void
@@ -77,11 +83,16 @@ export function HomeView({
   folders,
   openTaskCount,
   settings,
+  unlockedIds,
+  showBackupReminder = false,
+  onOpenBackup,
+  onDismissBackupReminder,
   onOpenNote,
   onCreateNote,
   onToggleViewMode,
   onChangeSort,
   onPinToggle,
+  onTogglePrivacyLock,
   onRenameNote,
   onArchiveToggle,
   onDuplicate,
@@ -359,6 +370,31 @@ export function HomeView({
             {...VIEW_TRANSITION}
             className="mt-4 flex flex-col gap-3"
           >
+            {showBackupReminder && !selectMode && onOpenBackup && onDismissBackupReminder && (
+              <div
+                className="tarz-card flex items-center justify-between gap-2 px-3.5 py-2.5"
+                style={{ border: '1px solid var(--border-hairline)' }}
+              >
+                <button
+                  type="button"
+                  onClick={onOpenBackup}
+                  className="min-w-0 flex-1 text-left text-[12px] font-medium cursor-pointer truncate"
+                  style={{ color: 'var(--ink-secondary)' }}
+                >
+                  7+ days since last backup · <span style={{ color: 'var(--accent-coral)', fontWeight: 600 }}>Back up</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss backup reminder"
+                  onClick={onDismissBackupReminder}
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full cursor-pointer"
+                  style={{ color: 'var(--ink-tertiary)' }}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
             {tab === 'folders' && activeFolderObj && !extraFilter && (
               <div className="flex items-center justify-between gap-2 px-0.5">
                 <TagChip dotColor={activeFolderObj.color} maxWidthClass="max-w-[200px]">
@@ -425,6 +461,7 @@ export function HomeView({
                             compact={settings.compactCards}
                             selectMode={selectMode}
                             selected={selectedIds.includes(note.id)}
+                            privacyUnlocked={unlockedIds?.has(note.id) ?? false}
                             haptics={settings.haptics}
                             onOpen={onOpenNote}
                             onMore={(n) => setActionNote(n)}
@@ -463,6 +500,7 @@ export function HomeView({
                             compact={settings.compactCards}
                             selectMode={selectMode}
                             selected={selectedIds.includes(note.id)}
+                            privacyUnlocked={unlockedIds?.has(note.id) ?? false}
                             haptics={settings.haptics}
                             onOpen={onOpenNote}
                             onMore={(n) => setActionNote(n)}
@@ -635,6 +673,22 @@ export function HomeView({
                 <Pencil className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
                 <span className="truncate">Rename note</span>
               </button>
+              {onTogglePrivacyLock && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onTogglePrivacyLock(actionNote)
+                    setActionNote(null)
+                  }}
+                  className="flex h-[48px] w-full items-center gap-3 px-4 text-[14px] font-medium cursor-pointer active:bg-[var(--bg-recessed)]"
+                  style={{ color: 'var(--ink-primary)' }}
+                >
+                  <Lock className="h-[17px] w-[17px] shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                  <span className="truncate">
+                    {actionNote.privacyLocked ? 'Unlock note (PIN)' : 'Lock note (PIN)'}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => { onPinToggle(actionNote); setActionNote(null) }}

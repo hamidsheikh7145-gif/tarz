@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Capacitor } from '@capacitor/core'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ChevronDown,
@@ -36,6 +37,8 @@ export function GoogleDriveSection({
   onUpdateSettings,
   onToast,
 }: GoogleDriveSectionProps) {
+  const isNative = Capacitor.isNativePlatform()
+  const [advancedOpen, setAdvancedOpen] = useState(!isNative)
   const [clientIdDraft, setClientIdDraft] = useState(settings.gdriveClientId || '')
   const [guideOpen, setGuideOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -124,17 +127,31 @@ export function GoogleDriveSection({
 
   return (
     <section className="flex flex-col gap-2">
-      <div className="flex items-center justify-between px-1">
+      <button
+        type="button"
+        onClick={() => setAdvancedOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-1 py-0.5 text-left cursor-pointer"
+      >
         <h2 className="text-[13px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-          Google Drive
+          {isNative ? 'Advanced Web/PWA Direct Sync' : 'Google Drive Direct Sync'}
         </h2>
-        {settings.gdriveLastBackupAt && (
-          <span className="text-[11px] font-medium" style={{ color: 'var(--ink-tertiary)' }}>
-            Last: {formatRelativeTime(settings.gdriveLastBackupAt)}
-          </span>
-        )}
-      </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {settings.gdriveLastBackupAt && (
+            <span className="text-[11px] font-medium" style={{ color: 'var(--ink-tertiary)' }}>
+              Last: {formatRelativeTime(settings.gdriveLastBackupAt)}
+            </span>
+          )}
+          <ChevronDown
+            className="h-4 w-4 transition-transform duration-200"
+            style={{
+              color: 'var(--ink-tertiary)',
+              transform: advancedOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+            }}
+          />
+        </div>
+      </button>
 
+      {advancedOpen && (
       <div className="tarz-card flex flex-col gap-3 p-4">
         {/* Status & Actions */}
         <div className="flex items-center justify-between gap-2">
@@ -353,6 +370,7 @@ export function GoogleDriveSection({
           </div>
         </div>
       </div>
+      )}
 
       {/* Restore Picker Sheet */}
       <SpringSheet

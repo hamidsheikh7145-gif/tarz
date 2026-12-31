@@ -9,8 +9,11 @@ import {
   Download,
   FileJson,
   HardDriveUpload,
+  Lock,
   Palette,
   Puzzle,
+  Share2,
+  Smartphone,
   Sparkles,
   Terminal,
   Trash2,
@@ -37,12 +40,15 @@ import {
   exportAllNotesZip,
   exportFullJsonBackup,
   importBackupFile,
+  saveBackupToPhoneDocuments,
+  shareBackupToDrive,
 } from '../lib/backup'
 import { formatBytes } from '../lib/media'
 import { formatRelativeTime } from '../lib/dates'
 import { SPRINGS, TAP_SCALE, VIEW_TRANSITION } from '../lib/motion'
 import { triggerHaptic } from '../lib/haptics'
 import { ConfirmSheet } from '../components/ConfirmSheet'
+import { PinKeypadSheet, type PinSheetMode } from '../components/PinKeypadSheet'
 import { PluginsView } from '../components/PluginsView'
 import { CommandStudioView } from '../components/CommandStudioView'
 import { GoogleDriveSection } from '../components/GoogleDriveSection'
@@ -140,6 +146,7 @@ export function SettingsView({
   const [trashSelectMode, setTrashSelectMode] = useState(false)
   const [trashSelectedIds, setTrashSelectedIds] = useState<Set<string>>(new Set())
   const [storageStats, setStorageStats] = useState({ dataBytes: 0, mediaBytes: 0, mediaCount: 0 })
+  const [pinSheetMode, setPinSheetMode] = useState<PinSheetMode | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const setTrashSelect = (active: boolean) => {
@@ -392,9 +399,10 @@ export function SettingsView({
                   'var(--success-soft)',
                   'var(--success)',
                   'Backup & Google Drive',
-                  settings.gdriveLastBackupAt
-                    ? `Last Drive sync ${formatRelativeTime(settings.gdriveLastBackupAt)}`
-                    : '.zip, JSON & Drive cloud sync',
+                  (() => {
+                    const last = Math.max(settings.lastBackupAt ?? 0, settings.gdriveLastBackupAt ?? 0)
+                    return last > 0 ? `Last backup ${formatRelativeTime(last)}` : 'Save to phone or send to Drive'
+                  })(),
                   'backup'
                 )}
                 {menuRow(
@@ -684,6 +692,95 @@ export function SettingsView({
           <motion.div key="settings-backup" {...VIEW_TRANSITION} className="flex flex-col gap-4">
             <SubpageHeader title="Backup & Google Drive" onBack={() => setPage('root')} />
 
+            {/* Frictionless 1-Tap Native Backups (Zero OAuth Wall) */}
+            <section className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <h2 className="text-[13px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                  Quick Backup
+                </h2>
+                <span className="text-[11px] font-medium" style={{ color: 'var(--ink-tertiary)' }}>
+                  {(() => {
+                    const last = Math.max(settings.lastBackupAt ?? 0, settings.gdriveLastBackupAt ?? 0)
+                    return last > 0 ? `Last backup: ${formatRelativeTime(last)}` : 'No backup yet'
+                  })()}
+                </span>
+              </div>
+
+              <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={async () => {
+                    setBusy('phone')
+                    try {
+                      const res = await saveBackupToPhoneDocuments()
+                      triggerHaptic(10, settings.haptics)
+                      onToast(`Saved ${res.noteCount} notes to ${res.location}`)
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : 'Backup failed')
+                    } finally {
+                      setBusy(null)
+                    }
+                  }}
+                  className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left cursor-pointer active:bg-[var(--bg-recessed)] disabled:opacity-50"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
+                      style={{ backgroundColor: 'var(--success-soft)', color: 'var(--success)' }}
+                    >
+                      <Smartphone className="h-[18px] w-[18px]" strokeWidth={1.9} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[14.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                        Save Backup to Phone
+                      </div>
+                      <div className="truncate text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+                        {busy === 'phone' ? 'Creating archive...' : 'Documents/Tarz-Backups/ (.zip)'}
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-tertiary)' }} />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={async () => {
+                    setBusy('drive-share')
+                    try {
+                      const res = await shareBackupToDrive()
+                      triggerHaptic(10, settings.haptics)
+                      onToast(`Ready to send ${res.noteCount} notes to Google Drive`)
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : 'Share failed')
+                    } finally {
+                      setBusy(null)
+                    }
+                  }}
+                  className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left cursor-pointer active:bg-[var(--bg-recessed)] disabled:opacity-50"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
+                      style={{ backgroundColor: 'var(--accent-coral-soft)', color: 'var(--accent-coral)' }}
+                    >
+                      <Share2 className="h-[18px] w-[18px]" strokeWidth={1.9} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[14.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                        Send Backup to Google Drive
+                      </div>
+                      <div className="truncate text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+                        {busy === 'drive-share' ? 'Preparing .zip...' : 'Open share sheet → pick Google Drive'}
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-tertiary)' }} />
+                </button>
+              </div>
+            </section>
+
             <GoogleDriveSection
               settings={settings}
               onUpdateSettings={onUpdateSettings}
@@ -844,6 +941,59 @@ export function SettingsView({
                 Clean Unused Images
               </ActionButton>
             </div>
+
+            <section className="flex flex-col gap-2">
+              <h2 className="px-1 text-[13px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                Privacy & Lock
+              </h2>
+              <div className="tarz-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(6, settings.haptics)
+                    setPinSheetMode('setup')
+                  }}
+                  className="flex min-h-[58px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left cursor-pointer active:bg-[var(--bg-recessed)]"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
+                      style={{
+                        backgroundColor: settings.pinHash ? 'var(--accent-coral-soft)' : 'var(--bg-recessed)',
+                        color: settings.pinHash ? 'var(--accent-coral)' : 'var(--ink-primary)',
+                      }}
+                    >
+                      <Lock className="h-[18px] w-[18px]" strokeWidth={1.9} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[14.5px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                        {settings.pinHash ? 'Change 4-Digit PIN' : 'Set 4-Digit Privacy PIN'}
+                      </div>
+                      <div className="truncate text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+                        {settings.pinHash
+                          ? 'Active · auto-locks in background'
+                          : 'Lock individual notes, folders & shelves'}
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-tertiary)' }} />
+                </button>
+
+                {settings.pinHash && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(6, settings.haptics)
+                      setPinSheetMode('disable')
+                    }}
+                    className="flex h-[48px] w-full items-center justify-between gap-3 px-4 text-left text-[13.5px] font-semibold cursor-pointer active:bg-[var(--bg-recessed)]"
+                    style={{ color: 'var(--danger)' }}
+                  >
+                    <span>Remove Privacy PIN</span>
+                  </button>
+                )}
+              </div>
+            </section>
 
             <div className="tarz-card overflow-hidden">
               {menuRow(
@@ -1042,6 +1192,23 @@ export function SettingsView({
           </motion.div>
         )}
       </AnimatePresence>
+
+      <PinKeypadSheet
+        open={pinSheetMode !== null}
+        mode={pinSheetMode ?? 'setup'}
+        expectedHash={settings.pinHash}
+        haptics={settings.haptics}
+        onSuccess={(newHash) => {
+          if (pinSheetMode === 'setup' && newHash) {
+            onUpdateSettings({ pinHash: newHash })
+            onToast('Privacy PIN saved')
+          } else if (pinSheetMode === 'disable') {
+            onUpdateSettings({ pinHash: undefined })
+            onToast('Privacy PIN removed')
+          }
+        }}
+        onClose={() => setPinSheetMode(null)}
+      />
     </div>
   )
 }
